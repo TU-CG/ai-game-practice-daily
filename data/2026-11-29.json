@@ -1,0 +1,61 @@
+{
+  "date": "2026-11-29",
+  "tags": [
+    "frontier",
+    "design",
+    "testing"
+  ],
+  "title": "世界模型预测落点在桥上：为什么试玩还是掉下去",
+  "summary": "AI 预测的平均落点正好在桥中央，真实候选却可能全部落到两侧。用实际拟合的小型结果模型，比较先平均位置与先评估结果，学会保留随机分支；附 PETS 研究与 MBRL-Lib 工具案例、Cocos/Web 接入和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用验收方法 / 原创实验 / 研究延伸",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5；方法可迁移到小游戏、移动及 PC/主机，神经模型接入需另测",
+  "sections": [
+    {
+      "heading": "场景：两种危险结果，平均出了一个安全落点",
+      "body": "一款遗迹游戏让伙伴在直跳窄桥与绕路之间选择。桥中央为横向偏移 0，落点在 −0.5 到 +0.5 之间才成功，含两端；只研究最终落点，不模拟空中的碰撞。直跳受未提前揭示的阵风影响，训练记录一半落在 −2，一半落在 +2。模型若只预测平均位置，会给出 0：看起来正好落在桥中央。\n\n但记录里根本没有这次完美落地。**对位置先求平均、再判断安全，与对每个可能落点判断安全、再求平均，结果可以完全不同。** 让规划器相信平均画面，可能把失败分支全部抹掉。\n\n本期实际拟合的是固定起点、给定动作后的落点经验分布，以及同批数据的均值模型。它是一个最小统计结果模型，不是生成视频的世界模型，也没有训练神经网络或强化学习策略。有限动作比较属于普通搜索；状态机和行为树仍可管理起跳、落地与执行。场景、数据、代码和提示词均为原创教学示例。"
+    },
+    {
+      "heading": "公开研究与工具：保留预测分布，再用于规划",
+      "body": "[PETS 的 NeurIPS 2018 论文](https://proceedings.neurips.cc/paper_files/paper/2018/file/3de568f8597b94bda53149c7d7f5958c-Paper.pdf) 结合概率动力学模型集成与轨迹采样，将预测的不确定性带入规划。论文区分系统随机性与数据不足带来的模型不确定性；模型预测控制每次只执行选定动作序列的第一步，再根据新状态规划。这是既有研究，不是今日新闻，也不是 Cocos 即插即用插件。\n\n[MBRL-Lib 官方仓库](https://github.com/facebookresearch/mbrl-lib) 提供模型式强化学习组件和 PETS 教学 notebook；仓库已于 2024-09-01 归档，当前只读。本次核验 main 快照，未安装运行；复现时应锁定代码、依赖与对应教程版本，不能当作持续维护的新 SDK 推荐。\n\n下面只借用“保留可能结果，逐个评价”的原则，用离散经验分布完整求和，不做粒子采样、模型集成或 MPC。它不是 PETS 复现，更不能凭这个玩具实验声称已获得论文里的训练效率。"
+    },
+    {
+      "heading": "实施步骤：先定义成功，再冻结训练与验收记录",
+      "body": "1. 固定起点、地图、角色与动作含义。直跳成本 1，绕路成本 3；成功奖励 10，失败奖励 0，两种结果都支付动作成本。它们是教学分数，不是推荐的经济数值。\n2. 每个动作准备 8 条训练落点。直跳是四个 −2、四个 +2；绕路是四个 −0.25、四个 +0.25。同样的数据分别拟合均值与各落点频率，不改变样本权重。\n3. 用均值模型时，把预测均值当确定落点，算一次奖励；用分布模型时，对各落点分别算奖励，再按频率加权。均值是常数预测器在这批数据上的平方误差最小解，但这个训练目标不等于规划收益最大。\n4. 另写四条验收落点：直跳为 [−2.2,−1.8,1.8,2.2]，绕路为 [−0.4,−0.1,0.1,0.4]。这些坐标不参与拟合；本期仍是人为设计的教学数据，不能称为真实独立玩家测试。\n5. 正式采集要记录 state、action、nextState、规则/模型版本与完整回合 ID。若缺少某动作的数据，返回未知并走已批准的备用方案；不能把空分布当作零风险。\n\n可交给已有助手的审阅提示词：\n\n```text\n你是游戏规划实验审阅者。起点固定，只有直跳与绕路。\n安全条件：最终横向偏移属于闭区间 [-0.5,0.5]。\n成功奖励10；成本分别为1、3，失败也支付成本。\n直跳训练落点：-2与2各4次；绕路：-0.25与0.25各4次。\n请分别计算：先取平均落点再计分、先逐落点计分再平均。\n写出两种算法选择的动作，并找出错误选择的原因。\n不要补造中间轨迹、真实概率、模型泛化或真机性能结果。\n最后列出：未知动作、平台边界、训练验收混用的检查项。\n```\n\n提示词帮助检查合同，不负责提供物理真值；本次没有另行调用外部模型服务。"
+    },
+    {
+      "heading": "可运行实验：学习落点频率，不把均值当作唯一未来",
+      "body": "保存为 landing-model.mjs，运行 node landing-model.mjs，无额外依赖。fitLandings 从训练数组实际统计经验分布；audit 的 heldout 只用于最后计分，不进入模型。代码中的数量与数值上限仅为教学输入合同。\n\n```js\n/**\n * @file Compare point and distribution predictions for a toy landing decision.\n * @author liliwei\n * @date 2026-11-29\n * @LastEditors liliwei\n * @LastEditTime 2026-11-29\n */\n/** @param {number[]} xs Landing offsets. @returns {void} Reject invalid input. */\nfunction checkSamples(xs) {\n  if (!Array.isArray(xs) || xs.length === 0 || xs.length > 10000)\n    throw new Error('Expected 1 to 10000 samples');\n  for (const x of xs) {\n    if (!Number.isFinite(x) || Math.abs(x) > 10000)\n      throw new Error('Invalid landing offset');\n  }\n}\n/** @param {number[]} xs Training offsets. @returns {object} Empirical outcome model. */\nexport function fitLandings(xs) {\n  checkSamples(xs);\n  const counts = new Map();\n  for (const x of xs) counts.set(x, (counts.get(x) ?? 0) + 1);\n  const outcomes = [...counts].map(([x, n]) => ({ x, p: n / xs.length }));\n  const mean = outcomes.reduce((s, o) => s + o.x * o.p, 0);\n  return { n: xs.length, mean, outcomes };\n}\n/**\n * @param {number[]} train Training offsets from one fixed start and action.\n * @param {number[]} heldout Separate validation offsets; never used for fitting.\n * @param {number} cost Fixed action cost, paid whether it succeeds or fails.\n * @param {number} halfWidth Inclusive safe landing half-width.\n * @returns {object} Predictions and validation scores for reward 10 on success.\n */\nexport function audit(train, heldout, cost, halfWidth = 0.5) {\n  const model = fitLandings(train);\n  checkSamples(heldout);\n  if (!Number.isFinite(cost) || cost < 0 || cost > 100 ||\n      !Number.isFinite(halfWidth) || halfWidth <= 0 || halfWidth > 10000)\n    throw new Error('Invalid cost or half-width');\n  /** @param {number} x Offset. @returns {number} One for a safe endpoint. */\n  const safe = x => Number(Math.abs(x) <= halfWidth);\n  const pointSuccess = safe(model.mean);\n  const distributionSuccess = model.outcomes.reduce((s, o) => s + o.p * safe(o.x), 0);\n  const heldoutSuccess = heldout.reduce((s, x) => s + safe(x), 0) / heldout.length;\n  return {\n    n: model.n, mean: model.mean, pointSuccess, distributionSuccess, heldoutSuccess,\n    pointScore: 10 * pointSuccess - cost,\n    distributionScore: 10 * distributionSuccess - cost,\n    heldoutScore: 10 * heldoutSuccess - cost\n  };\n}\n\nconst jump = audit([-2, -2, -2, -2, 2, 2, 2, 2], [-2.2, -1.8, 1.8, 2.2], 1);\nconst detour = audit([-0.25, -0.25, -0.25, -0.25, 0.25, 0.25, 0.25, 0.25],\n  [-0.4, -0.1, 0.1, 0.4], 3);\nconsole.log(JSON.stringify({ jump, detour }));\n```\n\npointScore 是把平均落点当成确定结果的分数；distributionScore 是经验分布下的期望分数；heldoutScore 则来自另列的验收记录。三者必须分开命名。这里的 0 或 1 频率不代表已经证明真实成功率恰为 0% 或 100%。"
+    },
+    {
+      "heading": "本次实跑：均值都为零，规划选择却相反",
+      "body": "正文代码已在 Node.js v22.16.0 执行，得到以下结果：\n\n| 动作 | 平均落点 | 均值模型分数 | 分布预测成功频率 | 分布模型分数 | 验收成功 / 记录数 | 验收平均分 |\n| --- | --- | --- | --- | --- | --- | --- |\n| 直跳 | 0 | 9 | 0 | −1 | 0 / 4 | −1 |\n| 绕路 | 0 | 7 | 1 | 7 | 4 / 4 | 7 |\n\n只看平均落点会选直跳，因为 9 大于 7；逐结果评分后会选绕路，因为 7 大于 −1。两套模型都没把均值算错，差别在于规划器是否丢弃了其他可能结果。数学上，这是 reward(E[X]) 与 E[reward(X)] 的差别；本例的安全判定不随位置线性变化。\n\n经验分布模型同样可能失败：把桥半宽改为 0.1，绕路训练落点也全在外面；它不会因为名字叫“绕路”就安全。若只采到了好天气，历史成功频率仍可能严重乐观。\n\n本次另用 125 组三落点组合与直接逐条计数对照，检查边界包含、重复频率、输入顺序与不变性、验收数据不影响预测；18 项非法输入检查通过。证据限于数值与程序合同，没有真实物理回放、神经模型训练、随机采样或玩家效果测量。"
+    },
+    {
+      "heading": "进一步验收：分布有宽度，不等于模型知道自己哪里不会",
+      "body": "在本例设定里，风向在动作前不可获知，所以相同输入仍可有不同结果；增加同类记录有助于估计比例，却不会把风自动消掉。若风向其实已经可观察，应该先把它放入状态，再分别建模，别把遗漏的信息永久当成随机性。\n\n另一种问题是新地图、新速度或从未试过的动作。旧分布没有覆盖它们；即使多个模型碰巧一致，也不能据此证明可靠。正式项目要按地图、状态范围与动作检查覆盖，未知区域先采用可靠模拟器或规则基线。能直接调用可信游戏规则时，优先用它，不必为了引入 AI 再学习一份近似物理。\n\n| 验收层 | 应保留的证据 |\n| --- | --- |\n| 预测 | 未参与拟合的落点误差、分布覆盖、预测成功频率与实际成功频率，按场景分组 |\n| 决策 | 相同起点下所选动作、实际成功、成本；与现有规则或可靠模拟器对照 |\n| 失败 | 低概率失败、未知动作、样本缺失、地图变动、过期状态，不能从统计中删掉 |\n| 数据 | 完整回合与采集策略、训练/验收分组；看过失败再调模型后另留最终验收 |\n\n本例只检查终点。真实跳跃还要逐步检查碰撞、移动平台与落地速度；多步预测应保留每条完整轨迹的关联，不能在每一步把位置平均后当作一条实际可执行路线。真实抽样要报告样本量和合适的不确定性估计，四条手写记录不能代替它们。"
+    },
+    {
+      "heading": "接到 Cocos / Web：先做离线旁路，再决定是否上运行时",
+      "body": "首版用于制作侧自动试玩分析：从开发构建导出落点，离线拟合并列出建议，不立刻接管 NPC。[Cocos Creator 3.8 LTS 的 JSON 资源文档](https://docs.cocos.com/creator/3.8/manual/zh/asset/json.html) 支持 JsonAsset 与 json 属性，可装载带 modelVersion、stateSchema、mapHash、动作 ID 和训练范围的批准模型；字段仍须由项目校验。\n\n有测试工程时，用自己的桥面与色块分别显示均值、每个可能落点及权重，旁路记录建议。正式移动和碰撞由游戏规则裁定，行为树可以采用通过验收的建议，状态机管理起跳与结束。不能把模型预测直接写成角色的真实位置。\n\n若试用本期小表，可在端侧低频决策，没有逐次云 API 费，但仍要量加载、查询和动作应用耗时。更大的神经世界模型属于后续实验：记录特征准备、推理与搜索总延迟的 P50/P95，并在多 NPC 同时决策时测队列和峰值内存；不能用本期 Node 数值检查推断帧率。规划候选数、推演步数与每候选分支数都要设置预算。\n\n模型缓存按内容哈希及输入合同区分；结果缓存还须匹配地图、状态与动作，规则变化立即失效。输出异常、未知状态、超时或版本错配时，走已审核的停留/绕路规则，具体是否能安全停留由真实场景决定。若将来改用云端，计入网络与排队延迟，限制在途量和每局用量费用，拒绝旧状态回包；断网不等待模型。\n\n小游戏先核对宿主运行库与包体能力；移动、PC/主机可复用数据、验收和降级合同，推理后端另选另测。本期没有运行 Cocos、下载模型权重或使用第三方素材；端侧神经推理、云服务成本与真机负载均待验证。"
+    },
+    {
+      "heading": "25 分钟练习：交两种打分，以及一个分布也会错的例子",
+      "body": "1. 4 分钟：画桥面与直跳的两个落点，手算平均位置；写清成功边界、成本以及只检查终点的限制。\n2. 6 分钟：运行代码并保存输出，圈出两种打分选择不同动作的位置；把验收落点单独改掉，确认模型预测不跟着变。\n3. 5 分钟：将桥半宽改为 0.1，再构造一组训练全成功、验收有失败的记录。用提示词审阅或人工核对，写出“分布预测仍然需要数据覆盖”的原因。\n4. 7 分钟：已有 Cocos/Web 原型就用自有色块显示两种预测，旁路记录一次选择；没有工程则提交模型 JSON、状态合同与落点表，把碰撞和设备测量列为待做。\n5. 3 分钟：交付训练与验收文件、两种分数、所选动作和失败处置规则。不要把训练频率、教学验收成绩和真实上线效果混成一个成功率。\n\n三项来源于 2026-11-29 联网检索并打开；论文为 NeurIPS 2018 版本，工具为已归档 main 快照，引擎文档为 3.8 LTS。本期提供可复跑的原创实验与接入建议，不报告热点发布或商业游戏收益。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "Chua 等：PETS 概率动力学模型与轨迹采样（NeurIPS 2018 官方论文；2026-11-29 核验）",
+      "url": "https://proceedings.neurips.cc/paper_files/paper/2018/file/3de568f8597b94bda53149c7d7f5958c-Paper.pdf"
+    },
+    {
+      "title": "facebookresearch / MBRL-Lib：工具与 PETS 教程入口（main 快照；2024-09-01 已归档；2026-11-29 核验）",
+      "url": "https://github.com/facebookresearch/mbrl-lib"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS：JSON 资源与 JsonAsset（2026-11-29 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/zh/asset/json.html"
+    }
+  ]
+}
