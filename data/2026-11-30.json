@@ -1,0 +1,65 @@
+{
+  "date": "2026-11-30",
+  "tags": [
+    "content",
+    "development",
+    "testing"
+  ],
+  "title": "AI 翻译任务数量：1、2、21，不能只分单数和复数",
+  "summary": "AI 译文保住了数量占位符，21 个任务却仍可能选错词形。用可运行的三语言实验，把候选翻译、复数分支和界面验收分开；附 Weblate 工具案例、提示词、Cocos/Web 接入和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用制作方法 / 原创可运行实验",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5；制作流程可迁移到小游戏、移动及 PC/主机，须核对目标运行时的国际化支持",
+  "sections": [
+    {
+      "heading": "场景：21 个任务，为什么不能照搬 2 个的译文",
+      "body": "一款冒险小游戏的任务栏要显示“进行中的任务：{count} 个”。制作团队让生成式助手翻成英文和俄文，占位符也检查过了。程序却沿用“count 等于 1 选第一句，否则选第二句”，于是 1 个任务正常，21 个任务的俄文词形出错。\n\n**翻译出几句候选，与运行时该选哪一句，是两个责任。** 英文在本文整数范围内可以分成 one / other；俄文还会按数量末位及 11–14 等情况改变形式。中文这条消息则用一个分支即可。不能从源语言只有一句，推断所有目标语言也只需要一句。\n\n本期让 AI 在制作期起草整句候选、结合术语解释歧义；确定性的国际化规则负责选句。后者不是机器学习、强化学习或生成式推理，状态机仍负责更新任务状态，UI 只读取真实数量。场景、文案、提示词和实验均为原创；没有安装翻译平台、另行调用外部模型或做母语审校，不把示例译文当成已商用验收的素材。"
+    },
+    {
+      "heading": "公开工具与制作步骤：给 AI 消息上下文，不只给一个词",
+      "body": "[Weblate 的 Translation services 文档](https://docs.weblate.org/en/latest/admin/machine.html) 列出生成式翻译服务，可配置翻译角色、风格并使用术语表。它可作为管理候选的公开工具案例；本文不声称该平台会自动完成下面这份自定义 JSON 的导入和验收。本次页面标题为 Weblate 2026.12，按 2026-11-30 的滚动文档快照引用，不据此宣称新版本已经正式发布。\n\n1. 定义消息 key=quest.activeCount，含义为“当前已接取、尚未完成的任务数”，不是已完成数、可领取奖励数或排名。数量是 0–999 的整数；这是练习合同，不是推荐的游戏上限。\n2. 给出所在界面、术语、语言、数量类型 cardinal，以及目标语言需要的分支。把每个分支当成完整短语；不让程序拼接一个所有位置通用的“任务”词尾。\n3. 让助手起草，再由熟悉目标语言的人核对含义、格变化、风格。将批准状态、消息版本、源文哈希与语言一起保存；源文改变后重新审核。\n4. 构建时检查分支和占位符；目标设备上检查实际选句、字形与布局。模型失败时保留上一份已批准语言包，不让新候选直接替换线上文本。\n\n可复制给已有助手的模板：\n\n```text\n为原创冒险游戏起草 quest.activeCount 的本地化候选。\n源文：进行中的任务：{count} 个。\n上下文：任务面板中的数量摘要，表示已接取但尚未完成；不是完成数。\n输入：整数 0–999，cardinal 数量，不是“第几名”。\n语言与分支：en=one/other；ru=one/few/many/other；zh-Hans=other。\n每个分支是一条完整短语，且恰好保留一个 {count}，不要增删变量。\n俄文 other 保留作目录完整性项，本合同不会用小数触发它。\n交付每语言的分支 JSON，以及 0、1、2、11、21、22 的预览。\n指出需要母语审核的地方；不自行修改数量规则，不宣称审核已通过。\n```"
+    },
+    {
+      "heading": "先理解分支：one 不等于数值恰好为 1",
+      "body": "[Unicode CLDR 的复数说明](https://cldr.unicode.org/index/cldr-spec/plural-rules) 用 one、few、many、other 等标签描述数量变化所要求的语言形式。这些是规则类别；不能按英文单词的直觉判断，也不能把所有语言都塞进同样的两格。\n\n本期选数量使用 [Intl.PluralRules](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/PluralRules)，指定 type='cardinal'。它只返回类别，不会自动翻译名词或检查句义。排名的 ordinal 是另一种合同，不能直接复用。\n\n| 数量 | 英文类别 | 俄文类别 | 简体中文类别 |\n| --- | --- | --- | --- |\n| 0 | other | many | other |\n| 1 | one | one | other |\n| 2 | other | few | other |\n| 11 | other | many | other |\n| 21 | other | one | other |\n| 22 | other | few | other |\n\n这张表已由下方代码实跑核对。俄文目录仍要求 other，虽然本例整数输入不会选到它；不能把它误当成所有非 1 整数的通用词形。“没有进行中的任务”可以作为产品单独批准的零值文案，但那是精确数值特例，不意味着该语言一定有 zero 类别。本例不加此特例。"
+    },
+    {
+      "heading": "可运行实现：先编译批准目录，再按数量选整句",
+      "body": "保存为 plural-quests.mjs，执行 node plural-quests.mjs，无额外依赖。需运行时提供这三种语言的 Intl.PluralRules 数据；不支持时明确报错。只接受列出的产品语言 ID，不在函数内部猜测区域回退。\n\n编译时要求该语言的全部类别，每句恰好一个 {count}，不允许其他花括号变量。返回的函数保留一份模板快照，后续修改原对象不会悄悄改变已编译结果。示例用未分组的十进制整数显示数量，未实现完整消息语法、数字本地化、性别或语法格系统。\n\n```js\n/**\n * @file Select approved quest-count messages using locale-specific cardinal rules.\n * @author liliwei\n * @date 2026-11-30\n * @LastEditors liliwei\n * @LastEditTime 2026-11-30\n */\nexport const messages = {\n  en: { one: '{count} active quest', other: '{count} active quests' },\n  ru: {\n    one: '{count} активное задание',\n    few: '{count} активных задания',\n    many: '{count} активных заданий',\n    other: '{count} активного задания'\n  },\n  'zh-Hans': { other: '进行中的任务：{count} 个' }\n};\n\n/**\n * Compile one reviewed message. Throws on unsupported locales or incomplete forms.\n * @param {string} locale Exact supported product language ID.\n * @param {Record<string,string>} forms Cardinal templates with one {count} each.\n * @returns {(count:number)=>{category:string,text:string}} Formatter for integers 0..999.\n */\nexport function compileQuestCount(locale, forms) {\n  if (!Object.hasOwn(messages, locale)) throw new Error('Unknown product locale');\n  if (typeof globalThis.Intl?.PluralRules !== 'function' ||\n      Intl.PluralRules.supportedLocalesOf([locale]).length !== 1) {\n    throw new Error('Missing plural locale data');\n  }\n  const rules = new Intl.PluralRules(locale, { type: 'cardinal' });\n  const categories = rules.resolvedOptions().pluralCategories;\n  if (!forms || typeof forms !== 'object' || Array.isArray(forms) ||\n      Object.keys(forms).length !== categories.length) {\n    throw new Error('Invalid plural catalog');\n  }\n  const frozen = {};\n  for (const category of categories) {\n    const text = forms[category];\n    if (!Object.hasOwn(forms, category) || typeof text !== 'string' ||\n        !text.trim() || text.split('{count}').length !== 2 ||\n        /[{}]/.test(text.replace('{count}', ''))) {\n      throw new Error('Missing category or invalid placeholder');\n    }\n    frozen[category] = text;\n  }\n  /** @param {number} count Exact active-quest count. @returns {{category:string,text:string}} Rendered label. */\n  return function formatCount(count) {\n    if (!Number.isInteger(count) || count < 0 || count > 999) {\n      throw new Error('Count must be an integer from 0 to 999');\n    }\n    const category = rules.select(count);\n    return { category, text: frozen[category].replace('{count}', String(count)) };\n  };\n}\n\nconst formatters = Object.fromEntries(Object.entries(messages).map(\n  ([locale, forms]) => [locale, compileQuestCount(locale, forms)]\n));\nfor (const count of [0, 1, 2, 11, 21, 22]) {\n  console.log(JSON.stringify({ count, en: formatters.en(count),\n    ru: formatters.ru(count), zh: formatters['zh-Hans'](count) }));\n}\n```"
+    },
+    {
+      "heading": "本次实跑：选句通过，也可能翻错“进行中”的意思",
+      "body": "正文代码在 Node.js v22.16.0、ICU 77.1、CLDR 47.0 下执行。部分真实输出如下；俄文为教学候选，正式采用前仍需母语审校。\n\n| 数量 | 英文输出 | 俄文输出 |\n| --- | --- | --- |\n| 1 | 1 active quest | 1 активное задание |\n| 2 | 2 active quests | 2 активных задания |\n| 11 | 11 active quests | 11 активных заданий |\n| 21 | 21 active quests | 21 активное задание |\n| 22 | 22 active quests | 22 активных задания |\n\n另将三语言的 0–999 全部枚举，与独立写下的整数分类规则比较，共 3,000 项通过；并核对六条指定俄文预期。俄文 one/few/many 分别覆盖 90/270/640 个输入。作为反例，“等于 1 用 one，其余用 many”的简化选择在 1,000 个输入中错了 359 个。这是等权枚举的规则错误数，不是玩家遇错比例，更不是 AI 翻译准确率。\n\n21 项非法输入检查通过，覆盖负数、小数、越界、字符串数量、缺分支、重复或改名的变量、未知产品语言等。也检查了输入未被修改、编译后模板与外部修改隔离。\n\n将英文候选改成“{count} completed quest(s)”对应的两句，结构检查照样通过，但意思已经从进行中变成已完成。**结构检查负责找格式错误，语言审核负责找意义错误，画面验收负责找显示错误。** 三层不能互相替代。本次没有引擎运行、玩家测试或翻译质量提升的测量。"
+    },
+    {
+      "heading": "迁移到 Cocos / Web：只在数量或语言变化时更新",
+      "body": "先把已批准语言包随游戏交付，或沿原有版本化资源渠道加载；保留上一份可用包。加载阶段编译 formatter，语言或目录版本变化时重建；任务数量改变才格式化并赋给 Label.string，不在每帧重新创建规则对象。任务逻辑输出整数，格式化失败不能反过来修改任务数。\n\n[Cocos Creator 3.8 LTS 的 Label 文档](https://docs.cocos.com/creator/3.8/manual/en/ui-system/components/editor/label.html) 区分 CLAMP、SHRINK 与 RESIZE_HEIGHT 等布局方式。文本没报错仍可能被裁掉；自动缩小也可能让字难读。用正式字体、目标面板尺寸和最长测试数量检查中英文、俄文，记录实际字号和遮挡，而不是只数码点。\n\n普通 Web/H5 可先检测 Intl.PluralRules 与语言支持，再跑固定探针。小游戏容器和移动原生不能因为“都写 JavaScript”就假定国际化数据齐全：逐平台核对，缺失时接入经过验收且带所需语言数据的兼容实现，或整条回退到已批准的基础语言消息。基础语言的文案和规则必须一起回退，不能用英文规则选俄文词形。\n\nPC/主机可以保留同样的 key、语言分支、数量合同和验收样本，在对应引擎的本地化系统中实现；本文的 JS API 不是跨引擎接口保证。多处文本共享缓存时，键至少包含语言、消息 ID、目录版本和数量，避免切语言后仍读到旧句。以上为待接入方案，本期没有测量引擎耗时或真机兼容性。"
+    },
+    {
+      "heading": "验收、费用与边界：按批准消息计投入",
+      "body": "| 验收层 | 应保存的证据 |\n| --- | --- |\n| 结构与选择 | 缺失类别、变量错误、边界数量、实际解析语言；按平台分别跑固定样本 |\n| 语言与游戏含义 | “进行中/已完成”等术语混淆、整句自然度、母语审核通过数与返工原因 |\n| 游戏画面 | 正式字体的缺字、截断、遮挡与可读字号；不同宽度和字号设置的截图 |\n| 效率与稳定性 | 每条最终批准消息的生成、复核、返工时间；语言切换及面板更新耗时分布 |\n\nAI 只在制作期参与。本方案运行时在端侧选静态句子，没有云推理请求、按 token 计费或模型排队；仍要实际测量语言包体积、初始化和 UI 更新开销，不能把“无模型”写成“零耗时”。\n\n制作侧若接云模型，记录供应商、实际模型标识、输入输出量、等待时间与重试，按当前合同核算费用；本地模型则记录机器负载与耗时。按源文、术语表、语言、提示词及模型版本缓存候选，限定并发和重试次数；服务超时就交给人工或沿用批准包，不影响玩家任务栏。没有本次调用账单，就不填一个估计单价或节省百分比。\n\n本例没有第三方图片、音频或权重交付。工具可用不等于所有候选自动获准商用；正式接入时沿项目既有流程核对所选服务条款与文本来源。若改做小数资源、数量区间、性别或多参数消息，应重新定义格式与选择合同，不能只去掉整数检查。"
+    },
+    {
+      "heading": "25 分钟练习：交一个 21 的反例，再交一条错义候选",
+      "body": "1. 4 分钟：选择自己的一个数量摘要，写清消息含义、整数范围和支持语言。没有工程就采用任务栏；手算 1、2、11、21、22 应进入哪格。\n2. 6 分钟：运行正文代码，保存输出；删掉俄文 few，确认编译阶段拒绝，而不是上线后碰到 22 才发现。再用“1 / 其他”规则复现 21 的错误。\n3. 5 分钟：有已获准的助手就复制提示词起草一份候选，记录模型与审核状态；否则手写并注明。故意把 active 改为 completed，观察结构检查为何抓不到。\n4. 7 分钟：已有 Cocos 工程时做一个任务数量切换按钮，轮流显示三语言和六个样本，检查真实字体与布局；没有工程就交一份平台探针和截图验收清单，注明尚未实测。\n5. 3 分钟：提交语言分支表、运行输出、一个结构失败、一个语义失败，以及缺语言数据时的整句回退方案。通过标准是能说明三层各发现什么，不是“JSON 能解析”。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "Weblate：Translation services，角色/风格/术语表；页面标为 2026.12 的滚动文档，2026-11-30 核验，未安装",
+      "url": "https://docs.weblate.org/en/latest/admin/machine.html"
+    },
+    {
+      "title": "Unicode CLDR：Plural Rules，类别与数量边界；2026-11-30 核验，实验运行时 CLDR 47.0",
+      "url": "https://cldr.unicode.org/index/cldr-spec/plural-rules"
+    },
+    {
+      "title": "MDN：Intl.PluralRules，cardinal / ordinal、select 与语言支持；2026-11-30 滚动文档快照",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/PluralRules"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS：Label 组件与文本布局；2026-11-30 核验",
+      "url": "https://docs.cocos.com/creator/3.8/manual/en/ui-system/components/editor/label.html"
+    }
+  ]
+}
