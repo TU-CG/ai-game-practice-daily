@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-01",
+  "tags": [
+    "performance",
+    "development",
+    "gameplay"
+  ],
+  "title": "让一批 NPC 共用 AI 推理：少调用几次，不等于反应更快",
+  "summary": "把多个 NPC 的输入合成一批，模型调用少了，最早请求却可能等得更久。用可运行的排队实验比较批量与凑批窗口，分清计算开销和响应延迟；附 Triton 工具案例、Cocos/Web 接入与 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法 · 调度模拟",
+  "scope": "Cocos Creator 3.8 LTS / Web 与 H5；小游戏、移动原生及 PC/主机需各自适配推理后端。代码实跑 Node.js v22.16.0，未运行模型或真机。",
+  "sections": [
+    {
+      "heading": "场景：五个伙伴都要想一想，是分开算还是一起算",
+      "body": "一款俯视角探索游戏，让几个机器人根据电量、目标距离和附近拥挤程度，选择下一处停靠点。离线训练的小策略为候选点打分；每个机器人单独请求一次，运行开销可能重复。把输入拼成一批，模型调用变少了，但最早请求的机器人也可能一直等队友凑齐。\n\n**批处理同时改变计算效率与等待时间，不能只数调用次数。** 本期讨论运行时推理的调度：策略可以来自监督学习或强化学习，批处理本身是普通工程机制，不是新的学习算法。状态机或行为树仍处理巡逻、受击与停止，寻路仍负责到达目标；紧急避障不应等这一批建议。\n\n这是实用方法，附原创离散事件实验。机器人场景、到达时刻、耗时表和代码均为教学设定；本次没有训练模型、安装推理服务或运行 Cocos 真机，不把模拟数字当作 GPU 性能，也不声称已有商业游戏采用。"
+    },
+    {
+      "heading": "公开工具案例：Triton 的动态批处理给了什么启发",
+      "body": "[NVIDIA Triton 的 Batchers 文档](https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/user_guide/batcher.html) 说明：动态批处理可以合并无状态模型的推理请求，配置批量上限与凑批延迟。默认不主动等候凑批；官方建议先测量延迟与吞吐，再调整设置。\n\n可迁移的做法是分别控制“最多一起算多少份”和“为了凑批愿意等多久”。服务器内部保留序列状态的模型不能直接当独立请求混装，应另外处理序列身份与顺序。本文只模拟一个执行器和独立请求，不复刻 Triton 调度器，也不讨论大语言模型逐 token 的连续批处理。\n\n这是截至 2026-12-01 核验的滚动文档用法，不是今日新品；实际部署应记录所用 Triton 容器、后端和模型版本。Cocos 客户端可以借鉴同一思路，不需要为了这个练习搭服务器。"
+    },
+    {
+      "heading": "先定合同：凑批窗口不是响应时间保证",
+      "body": "练习有五份请求，编号 0–4，到达模拟时间为 0、4、8、12、40 毫秒。它们属于同一模型版本、同一输入结构，每份只占一行，先进先出。只有一个执行器，一次最多处理四行，正在执行的批次不会再塞入新请求。\n\n假设批量为 1、2、3、4 时，服务耗时分别为 8、10、12、14 毫秒。这份手写表只让固定开销可见；真实关系必须测量，可能完全不同。\n\n执行器空闲后，队列已满一批就发出；否则等到最早请求的到达时间加上 waitMs，再把已有请求发出。执行器忙时只能排队，所以 waitMs 不是总排队时间上限，更不是端到端响应上限。边界同刻到达的请求先入队，再判断发批。\n\n把“完成时间减到达时间超过 18 毫秒”记作本例超时；等于 18 不计。18 只是教学门槛，不能直接用作游戏推荐值。先声明这个门槛，才有办法判断少调用几次是否值得。"
+    },
+    {
+      "heading": "可运行实验：把每一批的开始与结束列出来",
+      "body": "保存为 batch-budget.mjs，执行 node batch-budget.mjs，无额外依赖。simulate 返回每批请求编号、开始/结束时刻，以及逐请求延迟。代码通过事件时刻跳转计算，不会实际 sleep，也不会调用模型；输入范围是教学限制。\n\n```javascript\n/**\n * @file Simulate original NPC inference batches with declared service times.\n * @author liliwei\n * @date 2026-12-01\n * @LastEditors liliwei\n * @LastEditTime 2026-12-01\n */\n\n/**\n * @param {number[]} arrivals Sorted integer arrival times in simulated ms.\n * @param {number} maxBatch Maximum requests per batch, from 1 to 4.\n * @param {number} waitMs Coalescing window measured from the oldest arrival.\n * @returns {object} Batch timeline and per-request latency; no real inference.\n */\nexport function simulate(arrivals, maxBatch, waitMs) {\n  if (!Array.isArray(arrivals) || arrivals.length > 10000 ||\n      !Number.isInteger(maxBatch) || maxBatch < 1 || maxBatch > 4 ||\n      !Number.isInteger(waitMs) || waitMs < 0 || waitMs > 100)\n    throw new Error('Invalid simulation configuration');\n  for (let k = 0; k < arrivals.length; k++) {\n    if (!Number.isInteger(arrivals[k]) || arrivals[k] < 0 ||\n        arrivals[k] > 1000000 || (k > 0 && arrivals[k] < arrivals[k - 1]))\n      throw new Error('Invalid arrival sequence');\n  }\n  const serviceMs = [0, 8, 10, 12, 14]; // Assumed, not benchmarked.\n  const batches = [], latency = [];\n  let i = 0, freeAt = 0, busyMs = 0;\n  while (i < arrivals.length) {\n    const fullAt = arrivals[i + maxBatch - 1] ?? Infinity;\n    const start = Math.max(freeAt, Math.min(arrivals[i] + waitMs, fullAt));\n    let size = 1;\n    while (size < maxBatch && i + size < arrivals.length &&\n           arrivals[i + size] <= start) size++;\n    const end = start + serviceMs[size];\n    const ids = Array.from({ length: size }, (_, k) => i + k);\n    for (const id of ids) latency.push(end - arrivals[id]);\n    batches.push({ ids, start, end });\n    busyMs += serviceMs[size];\n    freeAt = end;\n    i += size;\n  }\n  return { calls: batches.length, busyMs, latency, batches };\n}\n\nconst arrivals = [0, 4, 8, 12, 40];\nfor (const [maxBatch, waitMs] of [[1, 0], [4, 0], [4, 6], [4, 20]]) {\n  const r = simulate(arrivals, maxBatch, waitMs);\n  console.log(JSON.stringify({ maxBatch, waitMs, calls: r.calls,\n    busyMs: r.busyMs, latency: r.latency,\n    mean: r.latency.reduce((a, b) => a + b, 0) / r.latency.length,\n    max: Math.max(...r.latency), over18: r.latency.filter(x => x > 18).length }));\n}\n```\n\nfullAt 表示按到达顺序凑齐当前批量上限的时刻。实际开始时间还受 freeAt 约束；size 只纳入开始前已经到达的请求。空数组返回零批次和空延迟，不虚造一次推理。这是离线排队模拟器，不是含取消、容量限制和重试的生产服务。"
+    },
+    {
+      "heading": "本次实跑：两次调用最省，却让三份请求超过门槛",
+      "body": "正文代码在 Node.js v22.16.0 实际执行，得到下表。所有毫秒都是模拟时间；busyMs 仅为服务耗时之和，不含等待，也不是整段墙钟时间或 GPU 利用率。\n\n| 批量上限 / 凑批窗口 | 调用次数 | busyMs | 逐请求延迟 | 平均 / 最大延迟 | 超过 18 的份数 |\n| --- | --- | --- | --- | --- | --- |\n| 1 / 0 | 5 | 40 | 8、12、16、20、8 | 12.8 / 20 | 1 / 5 |\n| 4 / 0 | 4 | 34 | 8、14、10、14、8 | 10.8 / 14 | 0 / 5 |\n| 4 / 6 | 3 | 28 | 16、12、18、14、14 | 14.8 / 18 | 0 / 5 |\n| 4 / 20 | 2 | 22 | 26、22、18、14、28 | 21.6 / 28 | 3 / 5 |\n\n“4 / 0”没有主动凑批，仍会合并：第一份在 0–8 执行时，4 和 8 到达的两份已经排在队里，可在 8 一起开始。零凑批延迟不等于每批只有一份。\n\n“4 / 20”在 12 凑齐前四份，26 才一起完成；最后一份在 40 到达，单独等到 60 才开始，68 完成。低负载时凑不齐，等待就成了纯粹的额外延迟。相反，“4 / 6”虽比“4 / 0”少一次调用，平均延迟却更高；不能只说它更快。\n\n另用独立的逐毫秒队列实现对照：枚举 0–6 毫秒内至多五份请求、四种容量和四种窗口，共 12,672 组，批次时间线一致；18 项非法输入检查通过。还检查了同刻满批、孤立请求、空队列与输入不变。它们只验证本例调度规则，不证明某台手机上的吞吐、延迟或能耗。"
+    },
+    {
+      "heading": "接入 Cocos / Web：共享模型，逐行保留请求身份",
+      "body": "首版限定无状态的小型巡逻策略，在端侧复用一个模型会话。下列为接入方案，尚未在本期运行：\n\n1. 先验模型合同。用相同特征顺序把 N 份输入组织成 [N,F]，保存每行的 entityId、实体生成代号、requestId、观察时间和模型版本。确认导出的模型支持这些批量尺寸；不能只改数组长度。固定批量需要补齐时，必须证明补齐行不影响有效行，并忽略补齐输出。\n2. 单独比对批量 1 与批量 N 的有效输出，按约定数值容差检查分数、按业务标准检查动作差异。存在跨行计算或隐式共享状态时，不能假定拼批后行为不变。\n3. 用一个管理器收集需要更新的伙伴，按容量和时效触发，勿让每个组件各建模型、各发推理。结果回到对应行后，再核对实体代号、请求版本和当前条件；对象池复用后不能把旧结果交给新机器人。\n4. 发批前剔除已失效请求；结果超时、模型异常或目标消失时，交给既有巡逻规则。队列设置容量，过载时减少非紧急更新并记录降级，不能靠无限积压“保住吞吐”。生产实现还需验证取消与切场景。\n\n[ONNX Runtime Web 官方指南](https://onnxruntime.ai/docs/tutorials/web/) 提供浏览器端 JavaScript 推理入口，区分 WASM 与 GPU 执行路径，并说明算子支持存在差异。本期按 2026-12-01 文档快照引用，未安装 SDK；接入时固定包版本、模型哈希和执行后端。WebGPU 可用不代表该模型及全部目标设备可用，改用 WASM 后也要重新测批量配置。\n\n[Cocos Creator 3.8 LTS Scheduler 文档](https://docs.cocos.com/creator/3.8/manual/en/scripting/scheduler.html) 的 schedule、scheduleOnce 使用秒，并支持取消回调。可在管理器里收集请求或检查期限，但不要把设置了 0.006 秒当成真机精确在 6 毫秒唤醒的证据；记录实际时刻。小游戏容器、移动原生、PC/主机需分别验证推理适配；批处理合同可迁移，浏览器 SDK 不能直接当作所有平台通用插件。"
+    },
+    {
+      "heading": "验收与费用：统计按时采用的决策，不只统计发出的批次",
+      "body": "| 检查面 | 要记录的证据 |\n| --- | --- |\n| 正确性 | 单条/批量输出差异、行与实体映射、对象池复用、过期结果拒绝、实际非法动作 |\n| 时效 | 从观察到实际采用的 P50/P95、最大延迟和超时比例；分开队列、推理与结果应用 |\n| 负载 | 稀疏到达、同帧突发、持续压力下的批量分布、队列长度、拒绝和降级数 |\n| 设备成本 | 冷启动、模型下载、峰值内存、游戏帧耗时；与渲染争用 GPU 时单独检查 |\n| 决策价值 | 按时且有效采用数 / 总请求数，巡逻停顿和目标选择质量；回退也进入统计 |\n\n端侧无逐次云 API 账单，但仍有包体、流量、内存与电量成本。缓存模型资源及已初始化会话；首版不跨请求缓存动作结果，防止用过时位置作决定。若后来增加结果缓存，键必须覆盖模型版本与所有影响输出的输入，采用前仍检查状态与期限。\n\n若改成云端批处理，端到端时间还要加上网络往返、服务器排队和客户端应用延迟。统计实际算力时长、流量或供应商计费单位，除以最终有效决策数；调用数减少不自动等于账单下降。断网、限流或超过预算时回退本地巡逻，不在实时环路反复重试。\n\n五份教学样本只展示反例，不拿它估计生产 P95。先用真实负载测得不同批量的耗时分布，再回放候选窗口，最后在目标构建复测。没有证据时保留现有规则实现。"
+    },
+    {
+      "heading": "25 分钟练习：先找出哪一个机器人在等",
+      "body": "1. 4 分钟：选一个非紧急 NPC 决策，写出输入、候选和失败时的巡逻规则；说明模型放在端侧还是云端。没有工程就沿用本文。\n2. 6 分钟：运行四组配置，保存输出；手画“4 / 20”的两段执行时间线，解释最后一份为何等了 28 毫秒。\n3. 5 分钟：把到达时刻改成 [0,0,0,0]，再只保留 [40]，比较满批与孤立请求。用下面提示词检查结论，或人工复核并注明。\n4. 7 分钟：有模型和测试工程时只采集真实请求时间与批量 1 耗时，尚不改变线上调度。没有模型就交模拟事件表，把真机、输出等价和费用标为待测。\n5. 3 分钟：交一份逐请求延迟表、一个超时反例，以及下一步真实测量清单。\n\n```text\n请审阅这份原创 NPC 推理调度实验。附上到达时刻、容量、凑批窗口、\n服务耗时表、实际输出及其来源。先逐请求核算等待与完成时间，\n再检查是否混淆服务耗时、端到端延迟和整段吞吐。\n请找出稀疏请求、同刻满批、执行器已忙三种反例，\n检查输出如何映射回实体，以及过期或失败时怎样降级。\n把手写耗时、模拟结果和真机测量分开，不补造性能、模型质量或费用。\n只提出可以用现有证据验证的结论，列出采用前仍缺少的测量。\n```"
+    }
+  ],
+  "sources": [
+    {
+      "title": "NVIDIA Triton — Batchers：动态与序列批处理（滚动文档，2026-12-01 核验；未安装）",
+      "url": "https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/user_guide/batcher.html"
+    },
+    {
+      "title": "ONNX Runtime — Web 推理开发流程与执行后端（滚动文档，2026-12-01 核验；未安装）",
+      "url": "https://onnxruntime.ai/docs/tutorials/web/"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS — Scheduler：定时与取消回调（2026-12-01 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/en/scripting/scheduler.html"
+    }
+  ]
+}
