@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-03",
+  "tags": [
+    "content",
+    "design",
+    "testing"
+  ],
+  "title": "让 AI 设计地牢：路线连通，角色也可能挤不过去",
+  "summary": "AI 起草的地图通过了连通检查，大角色却堵在门口。用可运行的占地实验，把地板格与合法站位分开；附 Recast 公开工具案例、局部修改提示词、Cocos/Web 接入和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法：制作期关卡验收",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5 与小游戏；移动及 PC/主机可迁移验收合同；代码实跑 Node.js v22.16.0，仅静态正交方形占地",
+  "sections": [
+    {
+      "heading": "场景：AI 交来的两间地牢，寻路通过却卡在门口",
+      "body": "一款俯视角 Cocos H5 冒险游戏，需要批量起草小地牢。生成式助手给出两个房间，中间留一扇门；程序检查出生点到出口连通，于是接受了地图。试玩时，小角色能走，大型搬运机器人却堵在门外。\n\n问题在于检查对象：**可通行的地板格，不一定是角色中心可以站的位置。** 先按碰撞体尺寸筛出合法中心，再在这些中心之间寻路，才能回答“这个角色能不能通过”。精灵透明边、武器特效和头像大小都不能替代碰撞体定义。\n\n本期让语言模型起草布局、解释失败并提交局部修改；占地检查与广度优先搜索（BFS）是传统确定性算法，不是强化学习。随机程序化生成也可接同一个验收器。状态机或行为树负责走路、等待和重规划，不能弥补地图尺度错误。地图、代码和提示词均为原创示例，本次没有另行调用生成模型。"
+    },
+    {
+      "heading": "先定占地合同：一格可走，与三格宽能走是两件事",
+      "body": "练习使用 13 列、7 行的正交地图，左上为 (0,0)，X 向右、Y 向下。# 是整格墙，. 是地板，地图外也视为墙。两个房间各有 5×5 格地板；中墙位于 x=6，只在 y=3 留一个开口。起终点分别为 (3,3)、(9,3)。\n\n角色中心只落在格中心，每步向上下左右移动一格，不旋转、不斜走、不跳跃。参数 radius 表示向四周覆盖多少格：0 检查中心一格；1 要求整个 3×3 方块为空；2 则是 5×5。**radius 是整数格偏移，不是连续空间中的圆形半径。** 本模型禁止与墙格内部重叠，允许贴边；正式控制器通常还需经实测确定余量。\n\n为每个中心扫描占地方块，把碰到墙或越界的中心剔除。这等价于先把障碍按该方形占地向外扩，再把角色当中心点搜索。不要删掉原始碰撞地图：供寻路使用的中心图，是按角色规格派生的数据。\n\n若场景使用圆形碰撞体，改用圆与障碍的几何检查，或明确接受方形近似带来的保守拒绝；旋转长方形还需要方向状态。本文不能直接证明这些角色也能通过。"
+    },
+    {
+      "heading": "制作流程：给 AI 失败证据，只让它改允许的格子",
+      "body": "先固定房间边界、起终点、角色占地和移动规则，再生成布局。输出必须经过矩形尺寸、字符集合与端点校验；模型写“已验证可达”，不能代替执行记录。验收失败时，保存地图哈希、角色规格、失败类别，以及原路线哪些中心放不下角色。\n\n下面提示词用于已有的文本助手；将正文代码中的 narrow 数组和实际检查结果贴到末尾，也可人工完成。模型提出的改动仍要重跑验收，不能自行缩小角色或删除碰撞来“修通”。\n\n```text\n你是地牢布局助手。输入为 grid、start、goal 和检查器输出。\n规则：# 为墙，. 为地板；坐标 x 向右、y 向下，从 0 开始。\n角色固定占 3×3 格，只能上下左右移动，不旋转、不跳跃。\n目标：让 start 到 goal 存在角色可通过的路线。\n只能将 x=6、y=1..5 的墙改为地板，不能改其他位置或角色规格。\n先解释中心格路线为什么不足以验收，再输出 JSON：\n{ \"edits\": [{\"x\":6,\"y\":2,\"from\":\"#\",\"to\":\".\"}],\n  \"reason\": \"根据实际输入填写\", \"verification\": \"pending\" }\n上面的 edits 只演示格式，不代表完整答案。\n尽量减少修改格数；没有运行检查器，不要声称验证成功。\n```\n\n接收端逐项确认坐标、原值和允许改动范围，再应用补丁。把候选哈希与检查结果绑定；AI 根据反例改图后，旧的“通过”记录立即失效。几何通过后，再审房间节奏、敌人布置和美术，不把“能走通”当作“好玩”。"
+    },
+    {
+      "heading": "可运行实验：在合法中心上做同一次 BFS",
+      "body": "保存为 clearance.mjs，执行 node clearance.mjs，无额外依赖。audit 返回合法中心总数与最短路线，路线包含起终点；null 表示无路。输入规模上限只是教学约束，不是引擎性能标准。wide 仅把中墙的 (6,2)、(6,4) 改成地板。\n\n```javascript\n/**\n * @file Audit cardinal grid paths for a fixed square footprint.\n * @author liliwei\n * @date 2026-12-03\n * @LastEditors liliwei\n * @LastEditTime 2026-12-03\n */\n/**\n * @param {string[]} grid Rectangular rows: # blocked, . free; exterior blocked.\n * @param {number} radius Integer cell offset; footprint width is 2*radius+1.\n * @param {number[]} start Integer [x,y] cell center, x right and y down.\n * @param {number[]} goal Integer [x,y] cell center.\n * @returns {{validCenters:number,path:number[][]|null}} Shortest cardinal path.\n */\nexport function audit(grid, radius, start, goal) {\n  if (!Array.isArray(grid) || grid.length < 1 || grid.length > 64 ||\n      typeof grid[0] !== 'string' || !grid[0].length || grid[0].length > 64 ||\n      !Array.from(grid).every(row => typeof row === 'string' &&\n        row.length === grid[0].length && /^[.#]+$/.test(row))) {\n    throw new TypeError('Invalid grid');\n  }\n  if (!Number.isInteger(radius) || radius < 0 || radius > 8) {\n    throw new RangeError('Invalid radius');\n  }\n  const h = grid.length, w = grid[0].length;\n  for (const p of [start, goal]) {\n    if (!Array.isArray(p) || p.length !== 2 || !Array.from(p).every(Number.isInteger) ||\n        p[0] < 0 || p[0] >= w || p[1] < 0 || p[1] >= h) {\n      throw new RangeError('Invalid endpoint');\n    }\n  }\n  const allowed = new Uint8Array(w * h);\n  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {\n    let fits = true;\n    for (let dy = -radius; dy <= radius; dy++) {\n      for (let dx = -radius; dx <= radius; dx++) {\n        if (grid[y + dy]?.[x + dx] !== '.') fits = false;\n      }\n    }\n    allowed[y * w + x] = Number(fits);\n  }\n  const validCenters = allowed.reduce((sum, n) => sum + n, 0);\n  const s = start[1] * w + start[0], g = goal[1] * w + goal[0];\n  if (!allowed[s] || !allowed[g]) return { validCenters, path: null };\n  const parent = new Int32Array(w * h).fill(-1), queue = [s];\n  parent[s] = s;\n  for (let head = 0; head < queue.length && parent[g] < 0; head++) {\n    const id = queue[head], x = id % w, y = Math.floor(id / w);\n    for (const [dx, dy] of [[1,0],[0,1],[-1,0],[0,-1]]) {\n      const nx = x + dx, ny = y + dy, next = ny * w + nx;\n      if (nx < 0 || nx >= w || ny < 0 || ny >= h ||\n          !allowed[next] || parent[next] >= 0) continue;\n      parent[next] = id; queue.push(next);\n    }\n  }\n  if (parent[g] < 0) return { validCenters, path: null };\n  const path = [];\n  for (let id = g; ; id = parent[id]) {\n    path.push([id % w, Math.floor(id / w)]);\n    if (id === s) break;\n  }\n  return { validCenters, path: path.reverse() };\n}\n\nexport const narrow = [\n  '#############',\n  '#.....#.....#',\n  '#.....#.....#',\n  '#...........#',\n  '#.....#.....#',\n  '#.....#.....#',\n  '#############'\n];\nexport const wide = narrow.map((row, y) =>\n  y === 2 || y === 4 ? row.slice(0, 6) + '.' + row.slice(7) : row);\nfor (const [name, grid] of [['narrow', narrow], ['wide', wide]]) {\n  for (const radius of [0, 1]) {\n    const result = audit(grid, radius, [3,3], [9,3]);\n    console.log(JSON.stringify({name, radius, validCenters: result.validCenters,\n      steps: result.path === null ? null : result.path.length - 1}));\n  }\n}\n```\n\n这里每步只移动一格且占地不旋转，相邻合法中心之间的扫过区域被两端的占地方块覆盖；在这份静态正交合同下，不会出现“两端合法、中间穿墙”。改成长距离移动、斜走或曲线平滑后，该结论就不再自动成立，必须再验整段运动。"
+    },
+    {
+      "heading": "本次实跑：两张图的中心格距离一样，大角色的结果不同",
+      "body": "正文代码在 Node.js v22.16.0 实际执行，得到以下结果。合法中心数统计整张图，不等于从起点可达的中心数；路径步数等于路线节点数减一。\n\n| 地图 | 占地 | 合法中心数 | 起点到出口最短步数 |\n| --- | --- | --- | --- |\n| 原图：1 格门洞 | 1×1 | 51 | 6 |\n| 原图：1 格门洞 | 3×3 | 18 | 无路 |\n| 修改后：3 格门洞 | 1×1 | 53 | 6 |\n| 修改后：3 格门洞 | 3×3 | 21 | 6 |\n\n原图的中心格路线沿 y=3 向右。对 3×3 角色而言，中心到 (5,3) 时已覆盖中墙，不必等中心走到门洞才算撞墙。修改后，只增加两个地板格，却新增三个可站中心，连接了两侧房间；这是派生中心图的变化，不是角色变小了。\n\n本次另枚举全部 512 张 3×3 二值地图，用“从障碍扩张禁区＋全点对距离松弛”的独立实现核对两种占地、全部起终点，共 82,944 组；又检查 1–5 格门洞与三种占地的 15 组组合、15 项非法输入及输入不变性。这证明教学检查器的限定行为，不代表真实模型的关卡合格率，也不证明物理引擎或真机表现。"
+    },
+    {
+      "heading": "公开工具案例：Recast 也要先知道角色有多宽",
+      "body": "[Recast 的 rcConfig 文档](https://recastnav.com/structrcConfig.html) 将 walkableRadius 定义为从障碍边缘收缩可行走区域的距离。文档对圆柱形角色通常采用 ceil(r / cs)：r 是世界空间半径，cs 是地面方向的体素尺寸。可迁移的是“先留出角色空间，再查询中心路线”的方法；**不能把本文的整数 radius 原样填进去**，两者几何合同不同。\n\n[原作者仓库](https://github.com/recastnavigation/recastnavigation) 将 Recast 的导航网格构建与 Detour 的运行时查询、寻路分开，并提供独立演示程序。适合把本文的二维概念延伸到 3D；它不是生成式关卡模型，也不是本期已经接入 Cocos 的插件。3D 还需处理高度、坡度、台阶等条件。\n\n本次核验的是 2026-12-03 在线文档与仓库 main 快照，未安装或编译，不宣称某个发布版本的实测效果。落地时固定所用 tag/commit、绑定层及构建参数，再验烘焙和实际角色碰撞的一致性。这是既有工具与长期方法，非今日新闻或新研究成果。"
+    },
+    {
+      "heading": "迁移到 Cocos / Web：碰撞地图与美术分开，规格进入缓存键",
+      "body": "先做制作侧验收，将已批准的布局、角色占地规格和移动规则版本一起导出。[Cocos Creator 3.8 LTS 的 TiledMap 文档](https://docs.cocos.com/creator/3.8/manual/en/asset/tiledmap.html) 介绍了在 Tiled 设置格子尺寸、导出 TMX 并导入组件的流程。地图画出来后，仍需由项目自己的碰撞数据层表达哪些格真正阻挡。\n\n首个原型限定方形格、未旋转且统一缩放的地图。把角色真实碰撞尺寸换到同一局部坐标系，校对格子中心、地图原点和 Y 轴方向；在调试视图叠加原墙格、合法中心与角色占地。美术墙边缘不等于物理边缘；寻路返回路线也不能关闭移动时的碰撞检查。大型角色与小型角色分别验收，不共用错误规格的结果。\n\n小游戏/H5 可先用端侧栅格数据，移动端补不同设备的加载和搜索耗时，PC/主机沿用验收合同、按项目导航系统适配。行为树取得路线后负责移动，门关闭或箱子推入通道时停止并重规划；本例的静态通过记录不覆盖动态障碍。\n\n本方案的生成式 AI 在制作侧，玩家端没有云模型等待或逐步 API 费用。中心图按碰撞地图哈希、占地规格、余量和移动规则版本缓存；地图改变就失效。缓存的是几何结果，不能把一种体型的路线复用给所有角色。若以后试运行时云端生成，另设生成截止时间、并发上限和用量账单，超时用已批准地图；本期没有对应延迟、负载或价格实测。\n\n| 验收项 | 应保留的证据 |\n| --- | --- |\n| 几何正确 | 各角色的通过/无路、碰撞反例、贴边与转角；假通过与保守拒绝分开 |\n| 游戏完成 | 门状态、动态物体、战斗阻挡后的真实路线与任务完成情况 |\n| 成本与效率 | 候选数、最终批准数、修改格数、人工返工时间、真实模型用量 |\n| 运行负载 | 地图规模、中心图构建/搜索 P50/P95、内存与同时寻路数量 |\n\n本例朴素构建需检查约 W×H×(2r+1)² 个占地格，BFS 规模为 O(W×H)。这是算法量级，不是耗时测量；不要在每帧为每个 NPC 重建整图。大图可再评估距离场或分区更新，但须与独立基准对照。本期未运行 Cocos、Recast 或真机，也未采用第三方素材。"
+    },
+    {
+      "heading": "25 分钟练习：交两张中心图，再交一个未覆盖的动作",
+      "body": "1. 4 分钟：画两个房间与一格门洞，写清真实碰撞体、格子尺寸、贴边规则。没有工程就用本文方形占地。\n2. 6 分钟：运行代码，保存四行输出；圈出原路线 (5,3) 覆盖到的墙，分别画 1×1 与 3×3 的合法中心。\n3. 5 分钟：用提示词让已有助手提出改动，或人工填写。审核补丁后重跑；只拓宽到两格，确认大角色仍然失败，并保留反例。\n4. 7 分钟：已有 Cocos 原型就在调试视图叠加占地和路线，实际走一遍。没有工程就补“门关闭”和“斜向移动”两张验收卡，标为待测，不把栅格输出写成引擎验证。\n5. 3 分钟：交地图/规格版本、实际输出及一个未覆盖动作。决定下一步是修通道、修坐标映射，还是更换几何检查器，保持角色规格不被悄悄改小。\n\n三项正式来源均于 2026-12-03 联网检索并打开。可以立即采用的是制作期的尺寸合同、确定性验收与失败回传；自动生成后直接进入玩家对局，仍属于需要额外验证的实验方案。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "Recast rcConfig：walkableRadius 与 cs（在线文档，2026-12-03 核验）",
+      "url": "https://recastnav.com/structrcConfig.html"
+    },
+    {
+      "title": "Recast Navigation 原作者仓库：构建与运行时分工（main 快照，2026-12-03 核验；未安装）",
+      "url": "https://github.com/recastnavigation/recastnavigation"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS：Tiled Map Resources（2026-12-03 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/en/asset/tiledmap.html"
+    }
+  ]
+}
