@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-04",
+  "tags": [
+    "assets",
+    "development",
+    "testing"
+  ],
+  "title": "AI 画的角色逐帧都好看，为什么原地待机却在滑动",
+  "summary": "AI 起草的角色帧单看正常，循环播放却可能脚底漂移。用可运行的裁剪坐标实验，区分原图动作错误与导入位移；附 Firefly / Krita 工具案例、制作提示词、Cocos/Web 接入和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用制作方法 / 原创坐标实验",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5 与小游戏；二维帧动画流程可迁移到移动及 PC/主机；代码实跑 Node.js v26.14.0",
+  "sections": [
+    {
+      "heading": "场景：机器人在呼吸，脚却沿地板来回挪",
+      "body": "一款横版 H5 游戏需要小机器人的三帧待机：肩膀轻抬、天线摆动，双脚固定。生成式图像模型起草姿势候选，美术整理成透明 PNG；进入游戏后，根节点坐标没有变化，角色却左右滑动。问题可能发生在两个位置：原图已经画偏，或裁剪后的图片丢失了原来的摆放位置。\n\n**先固定画布和落脚点，再分别检查原图与导入结果。** 只看每张裁剪图是否居中，会把天线、披风和手臂引起的包围盒变化传给整个角色。用全图像素重心对齐也不可靠：抬手就会改变重心，脚本不能据此认定双脚应该移动。\n\n本期 AI 负责制作期图像候选，人工批准动作和标记接地点；坐标换算是传统几何处理，动画状态机负责播放与切换，不涉及强化学习或运行时生成。机器人、数据、提示词和代码为原创示例；本次未生成、下载或编辑图片，未调用图像模型。"
+    },
+    {
+      "heading": "制作步骤：给 AI 一份动作说明，给导出流程一份固定规格",
+      "body": "[Firefly 的样式参考文档](https://helpx.adobe.com/firefly/web/work-with-images/generate-images/set-styles-for-image-generation.html) 展示了用参考图引导视觉风格、用 Strength 调整贴合程度的方式。这里把它作为公开制作工具案例；风格参考不是逐像素位置约束，也不保证角色身份或连续动作一致。引用的是 2026-06-16 更新的文档，本次未运行；正式制作应登记实际选择的模型及设置，不只记“用了 Firefly”。\n\n1. 选自有或已获准使用的角色参考，固定朝向、镜头、比例和配色。先批准一张基准姿势，再围绕它起草变化。\n2. 在编辑阶段统一到 64×64 的原始画布。本文落脚基准为左上原点下的 (32,56)，允许上半身呼吸，双脚不换支撑位置。64×64 是交付规格，不假定模型能直接精确输出。\n3. 人工标出每帧同一个接地点，保存画布尺寸、帧序、时长及裁剪矩形。按原始画布叠看，先查源图是否滑动，再查导入。\n4. 批准后才打图集。保留原尺寸和裁剪偏移；不要先把每帧缩放成同样大小，再试着“对齐”。\n\n给已有获准图像工具的提示词可从这里开始；它表达意图，不能替代尺寸和位置检查：\n\n```text\n依据所附原创机器人参考，起草面向右侧的原地待机姿势候选。\n镜头、身体比例、配色、装备保持一致。仅肩部轻抬、天线小幅摆动；\n双脚保持原有接地点，不迈步、不转身、不改变镜头远近。\n完整保留头顶和双脚，背景便于后续分离。\n交付目标是三帧固定画布动画；最终由人工统一到 64×64，\n落脚基准为左上原点的 (32,56)。不要用逐帧自动居中改变位置。\n输出仍作为候选，须在同一画布叠看并检查循环首尾。\n```\n\n不要求工具直接交一张“自动可用精灵表”：帧数、分格、透明边和姿势仍需人工复核。"
+    },
+    {
+      "heading": "坐标合同：裁剪中心会动，角色根节点不跟着动",
+      "body": "本例只讨论未旋转、未缩放的二维帧。源画布左上为 (0,0)，X 向右、Y 向下；坐标表示连续像素边界位置，落脚点可以在矩形底边。裁剪矩形写成 [x,y,w,h]，它在原画布中的中心是 C=(x+w/2,y+h/2)。\n\n游戏根节点代表固定基准 P=(32,56)，局部 X 向右、Y 向上。如果把每张裁剪图中心直接放在根节点，脚的局部位置就成为 (footX−Cx, Cy−footY)。同样的脚位置遇到不同裁剪中心，显示位置就变了。\n\n恢复原摆放时，裁剪图中心相对根节点应偏移 (Cx−32, 56−Cy)。加上这个偏移，脚的位置回到 (footX−32, 56−footY)，不再受裁剪矩形影响。**恢复的是原图位置；原图画歪的脚仍然会歪。**\n\n不要为每帧把 P 改成它自己的脚位置来“保证零误差”，那会掩盖本来要查的滑动。这里固定一个支撑点，只适用于约定不换脚的待机；走路、跳跃、转身需另行标注接触阶段和预期运动。"
+    },
+    {
+      "heading": "可运行实验：同样三帧，比较两种摆放方式",
+      "body": "保存为 sprite-pivot.mjs，执行 node sprite-pivot.mjs，无额外依赖。rect 与 foot 都是手写几何数据，代码不检测真实图片、不计算透明包围盒。maxLoopStep 包含末帧回到首帧的距离，单位为源画布像素。\n\n```javascript\n/**\n * @file Audit sprite foot positions before and after restoring crop offsets.\n * @author liliwei\n * @date 2026-12-04\n * @LastEditors liliwei\n * @LastEditTime 2026-12-04\n */\n/**\n * Map a marked foot from a 64x64 source canvas into root-local coordinates.\n * @param {{rect:number[],foot:number[]}} frame Rect [x,y,w,h], foot [x,y]; y down.\n * @param {boolean} restore Whether to preserve placement in the original canvas.\n * @returns {number[]} Foot [x,y] relative to fixed root [32,56]; output y up.\n */\nexport function footAtRoot(frame, restore) {\n  const r = frame?.rect, f = frame?.foot;\n  if (!Array.isArray(r) || r.length !== 4 ||\n      !Array.from(r).every(Number.isFinite) ||\n      !Array.isArray(f) || f.length !== 2 ||\n      !Array.from(f).every(Number.isFinite) || typeof restore !== 'boolean') {\n    throw new TypeError('Invalid frame');\n  }\n  const [x,y,w,h] = r, [fx,fy] = f;\n  if (x < 0 || y < 0 || w <= 0 || h <= 0 || x+w > 64 || y+h > 64 ||\n      fx < x || fx > x+w || fy < y || fy > y+h) {\n    throw new RangeError('Frame outside canvas or foot outside rectangle');\n  }\n  const cx = x+w/2, cy = y+h/2;\n  const offsetX = restore ? cx-32 : 0;\n  const offsetY = restore ? 56-cy : 0;\n  return [fx-cx+offsetX, cy-fy+offsetY];\n}\n\n/**\n * Include the last-to-first edge when measuring a looping clip.\n * @param {number[][]} points Nonempty finite 2D foot positions.\n * @returns {number} Largest adjacent Euclidean displacement in source pixels.\n */\nexport function maxLoopStep(points) {\n  if (!Array.isArray(points) || !points.length ||\n      !Array.from(points).every(p => Array.isArray(p) && p.length === 2 &&\n        Array.from(p).every(Number.isFinite))) throw new TypeError('Invalid points');\n  let largest = 0;\n  for (let i=0; i<points.length; i++) {\n    const a=points[i], b=points[(i+1)%points.length];\n    largest = Math.max(largest, Math.hypot(a[0]-b[0], a[1]-b[1]));\n  }\n  return largest;\n}\n\nexport const frames = [\n  {rect:[16,12,32,44], foot:[32,56]},\n  {rect:[8,10,44,46], foot:[32,56]},\n  {rect:[18,8,38,48], foot:[32,56]}\n];\nconst slipped = structuredClone(frames);\nslipped[2].foot = [34,56];\nfor (const [name, clip, restore] of [\n  ['crop-centered', frames, false],\n  ['placement-restored', frames, true],\n  ['source-slip-restored', slipped, true]\n]) {\n  const points = clip.map(frame => footAtRoot(frame, restore));\n  console.log(JSON.stringify({name, points, maxLoopStep:maxLoopStep(points)}));\n}\n```\n\n代码只模拟“裁剪图中心直接放根节点”与“恢复原摆放”两种几何合同，不是对 Cocos 内部渲染器的复刻。"
+    },
+    {
+      "heading": "本次实跑：修好偏移之后，原图滑动仍会留下",
+      "body": "以上代码在 Node.js v26.14.0 实际执行，结果如下。坐标已转成游戏局部 Y 向上：\n\n| 情形 | 三帧脚底局部坐标 | 含循环边的最大相邻位移 |\n| --- | --- | --- |\n| 裁剪图逐帧居中 | (0,−22)、(2,−23)、(−5,−24) | 约 7.071 像素 |\n| 恢复原画布摆放 | (0,0)、(0,0)、(0,0) | 0 |\n| 第三帧源图脚向右偏 2，再恢复摆放 | (0,0)、(0,0)、(2,0) | 2 像素 |\n\n另对 4,096 组矩形与标记点组合，用“直接减固定基准”和“归一化框内坐标”两种参考表达式交叉核对；21 项非法输入检查通过，并核对循环闭合边、单帧和输入不变性。结果只验证这里的算术合同，不证明生成模型质量、真实动画观感或引擎兼容性。\n\n检查真实候选时，可用 [Krita 的 Onion Skin](https://docs.krita.org/en/reference_manual/dockers/onion_skin.html) 同时叠看前后帧；透明动画层与不透明背景要分开，否则可能看不到预期的叠层。本文按标题为 5.3.0 的手册快照引用，未运行软件，也不据此判断安装版本。\n\n先叠原画布，再慢放导入结果：原画布就滑，回到姿势修订；原图稳定、导入后滑，查偏移、尺寸、缩放和锚点。脚固定也不代表合格，还要看身体比例、手指、装备、颜色闪烁和循环节奏。"
+    },
+    {
+      "heading": "接到 Cocos / Web：先保留完整画布，再验证图集",
+      "body": "[Cocos Creator 3.8 LTS 裁剪文档](https://docs.cocos.com/creator/3.8/manual/en/ui-system/components/engine/trim.html) 对需要保留图内位移的序列帧给出 Trim=false、Size Mode=RAW 的设置；RAW 使用原始尺寸。文档也提醒图集导出不要使用会丢失裁剪位置的 Crop, flush position。它们是本期定位导入差异的依据，不意味着所有动画必须统一使用这种设置。\n\n建议先做这条最小验收链路：\n\n1. 建一个稳定的角色根节点承载移动与碰撞，Sprite 放子节点。三张图保持 64×64，以完整画布配置显示；本文基准对应归一化锚点 (32/64, 1−56/64)=(0.5,0.125)，并在画面画一条固定地面参考线。\n2. 先逐帧切换，记录根节点、子节点尺寸与缩放，检查脚的位置；再按目标节奏循环。保持摄像机和父节点变换不变，避免把镜头移动当素材滑动。\n3. 打图集后重复同一组检查，尤其对照原尺寸、裁剪信息和帧序。若导出器已经保留偏移、引擎也正确使用，不再叠加本文的手工补偿。\n4. 只有自定义渲染或确实丢失位置的导出流程，才考虑用已保存的 rect 与固定 P 重建偏移；元数据已丢失时回到源文件重新导出，不靠猜中心补救。\n\n本例锚点换算以等比例、未旋转画布为前提；旋转打包、镜像和缩放需要由对应导入器处理并复验。碰撞体不能跟每帧可见轮廓自动缩放。小游戏/H5、移动原生分别检查实际构建；PC/主机可迁移画布、基准点和接触合同，不照搬 Cocos 的属性名。本次没有引擎或真机测试。"
+    },
+    {
+      "heading": "采用条件与评估：按一段批准动画计算投入",
+      "body": "[Adobe Firefly FAQ](https://helpx.adobe.com/firefly/web/get-started/learn-the-basics/adobe-firefly-faq.html) 当前说明：非 beta 功能的 Firefly 生成结果可用于商业项目；beta 功能除产品明确另有说明外也可商用。它同时列出地区限制，其中 Firefly 在中国不可用。因此本文将其作为公开案例，练习可用自有手绘帧或当地已获准工具，不以开通该服务为前提。这些条件不能自动外推到所有第三方模型；参考图权利与具体服务条款仍需分别确认。\n\n| 检查面 | 保存的证据 |\n| --- | --- |\n| 动作一致性 | 固定支撑阶段的脚底偏差、首尾跳变、角色比例与装备变化；标记点由人复核 |\n| 导入一致性 | 源图与构建中的对应位置、原尺寸、偏移、锚点和缩放；按图集前后对照 |\n| 播放与开销 | 实际帧时长、包体与纹理内存、加载和游戏帧耗时；在同设备测量 |\n| 制作价值 | 每段最终批准动画的生成等待、人工修订、失败候选和返工总量 |\n\n最大相邻位移为零，也可能整段偏离地面：再测每帧相对目标基准的绝对误差。接地点只在约定接触阶段参与“应固定”的评分；统一把跳跃帧锁地会改坏动作。像素容差需结合目标显示尺寸决定，本期没有给出通用合格阈值。\n\nAI 位于制作侧，若用云服务，记录实际模型、用量、等待、并发上限和重试；缓存键包含参考图哈希、提示词、模型及设置。生成失败就回退已批准帧或人工制作。按最终批准动画核算费用，本次没有调用账单，不填写节省比例。\n\n玩家端只播批准的帧，没有云模型延迟或逐帧推理费用；仍有下载、内存和渲染负载。预加载当前所需动画，资源缺失时保留批准静态帧。先测完整画布与图集构建，再决定压缩和打包方案，不从这次数学实验推出性能收益。"
+    },
+    {
+      "heading": "25 分钟练习：交一个导入反例，再交一个源图反例",
+      "body": "1. 4 分钟：拿三张自有待机帧，或直接用本文数字；约定固定画布、同一支撑点和 Y 轴方向。标注哪些部分允许动。\n2. 6 分钟：运行代码，保存三行输出；手算第二帧的裁剪中心 (30,33)，解释脚为何出现在 (2,−23)。\n3. 5 分钟：只改变第二帧裁剪矩形，保持脚坐标不变，确认恢复后仍为零。再改源图脚坐标，确认错误保留；不要用逐帧换基准隐藏它。\n4. 7 分钟：有工程就逐帧预览完整画布和图集构建，画地面线、记录锚点。没有工程就交一张坐标表与待测清单，注明未做画面验证。\n5. 3 分钟：提交源图/导入的判别记录、一条不适用于走路或跳跃的限制，以及生成失败时的替代方案。\n\n验收目标是说清漂移从哪里来、由哪一层修复，并保留真实运行结果。三个好看的静帧仍只是动画的候选。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "Adobe Firefly — Set styles for image generation（2026-06-16 更新；2026-12-04 核验，未调用模型）",
+      "url": "https://helpx.adobe.com/firefly/web/work-with-images/generate-images/set-styles-for-image-generation.html"
+    },
+    {
+      "title": "Adobe Firefly FAQ（2026-11-10 更新；2026-12-04 核验商用条件与地区可用性）",
+      "url": "https://helpx.adobe.com/firefly/web/get-started/learn-the-basics/adobe-firefly-faq.html"
+    },
+    {
+      "title": "Krita Manual 5.3.0 — Onion Skin Docker（2026-12-04 文档快照；未运行软件）",
+      "url": "https://docs.krita.org/en/reference_manual/dockers/onion_skin.html"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS — Auto Trim for SpriteFrame（2026-12-04 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/en/ui-system/components/engine/trim.html"
+    }
+  ]
+}

@@ -58,6 +58,17 @@
   ],
   "reports": [
     {
+      "date": "2026-12-04",
+      "file": "2026-12-04.json",
+      "tags": [
+        "assets",
+        "development",
+        "testing"
+      ],
+      "title": "AI 画的角色逐帧都好看，为什么原地待机却在滑动",
+      "summary": "AI 起草的角色帧单看正常，循环播放却可能脚底漂移。用可运行的裁剪坐标实验，区分原图动作错误与导入位移；附 Firefly / Krita 工具案例、制作提示词、Cocos/Web 接入和 25 分钟练习。"
+    },
+    {
       "date": "2026-12-03",
       "file": "2026-12-03.json",
       "tags": [
