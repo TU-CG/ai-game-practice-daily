@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-05",
+  "tags": [
+    "operations",
+    "testing",
+    "design"
+  ],
+  "title": "让 AI 推荐新手提示：先估计帮助带来的增量",
+  "summary": "卡关风险最高的玩家，未必最需要当前这条提示。用可运行的双表实验，对比风险排序与增量排序，分开预测、干预和验收；附 EconML / Fabric 公开案例、审阅提示词、Cocos/Web 接入与 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法 / 原创离线实验；上线策略待验证",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5、小游戏与移动游戏；PC/主机可迁移实验与服务端策略；代码在 Node.js v26.14.0 验证",
+  "sections": [
+    {
+      "heading": "场景：同一条提示，能帮到谁",
+      "body": "一款解谜小游戏准备在新手关提供一次可关闭的规则提示。有人因为操作不熟练卡住，有人没理解机关顺序，也有人已会玩、只是回来探索。团队已有一个模型预测“谁在十分钟内过不了关”，于是想把提示优先发给风险最高的人。\n\n风险模型回答的是原流程下可能发生什么；采用提示还需要回答：**提供这条提示，相比保持原流程，会改变多少通关机会？** 操作不熟练的人也许需要练习，规则说明未必有效；熟练玩家本来会过关，额外打断反而可能不合适。这些是待检验假设，不能凭人群名称判定。\n\n本期 AI 方向是机器学习估计干预的条件平均效果，常称 uplift 或增量效果；不是生成式 NPC，也不是强化学习。生成式助手可协助审核实验字段，客户端状态机负责提示何时显示与关闭。游戏场景、分组、数字和代码均为原创教学示例；本次没有真实玩家数据或线上试验。"
+    },
+    {
+      "heading": "先定义实验：比较“提供提示”，不要只比较点击者",
+      "body": "把 T=1 定义为被分配到提供新提示，T=0 为保留原流程，两组原有手动帮助入口都保留。Y=1 表示分配后十分钟内通关。按玩家稳定分组，每人只取一次合格机会；提示可能被关闭或未加载，仍按原分配组统计。只拿点击者与没点击者比较，会把玩家自己的选择混进效果。\n\n1. 在分配之前保存关卡版本、前两次失败类型等特征 X；不能把点击提示、提示后停留时长放回分组模型。下面的三类只是假设的预先分组，不是自动诊断结论。\n2. 首轮在每类内随机分配提示与原流程，记录分配概率和 assignmentId。两边都要有样本；一类从未进入对照，不能靠填零得到它的效果。\n3. 将训练与最终验收按玩家分开。训练数据用来选策略，验收只打分；结局必须等观察窗口结束。缺失埋点与仍未到期不是正常的未通关记录，先查完整性。\n4. 冻结提示内容、特征定义与实验版本。多人协作关卡可能互相传递提示，此时玩家独立分组未必合适，需重新确定随机化单位。\n\n下表每个“成功数 / 人数”都来自不同玩家组；训练和验收各有 600 条合成记录。它们是人为编写的计数，不是模拟抽样得到的显著性证据。\n\n| 分配前分组 | 训练：原流程 / 提示 | 训练风险 / 增量 | 留出验收：原流程 / 提示 |\n| --- | --- | --- | --- |\n| motor：操作生疏 | 10/100、12/100 | 90% / +2 个百分点 | 10/100、10/100 |\n| rules：规则困惑 | 40/100、70/100 | 60% / +30 个百分点 | 40/100、65/100 |\n| fluent：熟练回访 | 90/100、85/100 | 10% / −5 个百分点 | 90/100、80/100 |\n\n教学预算只允许选一个完整分组，每类目标人数均为 100。因此按风险会选 motor，按增量会选 rules，按“给提示后谁最可能通关”则选 fluent。真实人群大小不等时，要另外处理人数预算，不能直接照搬选一组的规则。"
+    },
+    {
+      "heading": "公开工具案例：学习两种结果，再计算差值",
+      "body": "[EconML 的 Meta-Learners 文档](https://www.pywhy.org/EconML/spec/estimation/metalearners.html) 介绍 T-Learner：分别学习原流程结果 μ0(X) 与干预结果 μ1(X)，用两者之差估计条件平均效果。这里引用 0.16.0 文档；不是把同一个玩家实际跑两遍，也不能确定某个具体玩家就是被提示“救回”的人。\n\n[Microsoft Fabric 的公开教程](https://learn.microsoft.com/en-us/fabric/data-science/uplift-modeling) 给出两个 LightGBM 模型及独立测试集的流程，并按群体评价 uplift；页面更新于 2026-07-27。这是已有工具案例，非今日新闻；本次未开通 Fabric、下载其数据或运行 LightGBM。\n\n下面仅用每类成功频率拟合两张离散表，作为最简单的双模型基线。它没有连续特征泛化，也不能处理未见分组。[EconML 的动机说明](https://www.pywhy.org/EconML/spec/motivation.html) 展示了为什么已有参与者与未参与者的差异可能来自选择机制。把普通运营日志塞进双模型，并不会自动获得因果解释；本练习的解释前提是分组内随机分配、结果可靠、两种分配均有覆盖。"
+    },
+    {
+      "heading": "可运行实验：用训练表选人，用留出表估值",
+      "body": "保存为 uplift.mjs，执行 node uplift.mjs，无额外依赖。fit 从计数实际拟合经验概率；choose 只读取训练结果；estimate 用留出组的成功频率，按预先固定的目标人数加权。\n\n```javascript\n/**\n * @file Fit two grouped outcome tables and evaluate fixed hint policies.\n * @author liliwei\n * @date 2026-12-05\n * @LastEditors liliwei\n * @LastEditTime 2026-12-05\n */\nimport assert from 'node:assert/strict';\n\n/** @param {object[]} rows Counts from one data split. @returns {object[]} Empirical outcome tables. */\nexport function fit(rows) {\n  assert(Array.isArray(rows) && rows.length > 0 && rows.length <= 1000);\n  const seen = new Set();\n  return rows.map(({ id, n0, y0, n1, y1 }) => {\n    assert(typeof id === 'string' && id.trim() && !seen.has(id)); seen.add(id);\n    for (const [n, y] of [[n0, y0], [n1, y1]]) {\n      assert(Number.isSafeInteger(n) && n > 0 && n <= 1e6);\n      assert(Number.isSafeInteger(y) && y >= 0 && y <= n);\n    }\n    const p0 = y0 / n0, p1 = y1 / n1;\n    return { id, p0, p1, risk: 1 - p0, uplift: p1 - p0 };\n  });\n}\n\n/** @param {object[]} cells Training estimates. @param {string} score Ranking field. @returns {string[]} One selected segment, or none for nonpositive uplift. */\nexport function choose(cells, score) {\n  assert(['risk', 'uplift', 'p1'].includes(score));\n  const best = [...cells].sort((a, b) => b[score] - a[score] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0];\n  return best && (score !== 'uplift' || best.uplift > 0) ? [best.id] : [];\n}\n\n/** @param {object[]} cells Held-out estimates. @param {object[]} target Fixed target counts. @param {string[]} offered Frozen policy. @returns {object} Standardized outcome estimate, not observed individual outcomes. */\nexport function estimate(cells, target, offered) {\n  assert(Array.isArray(target) && target.length > 0 && target.length <= 1000);\n  assert(Array.isArray(offered) && new Set(offered).size === offered.length);\n  const seen = new Set(), selected = new Set(offered);\n  let total = 0, offeredN = 0, completed = 0, baseline = 0;\n  for (const { id, n } of target) {\n    assert(!seen.has(id)); seen.add(id);\n    assert(Number.isSafeInteger(n) && n >= 0 && n <= 1e6);\n    const cell = cells.find(c => c.id === id); assert(cell, 'Unsupported segment');\n    total += n; baseline += n * cell.p0;\n    completed += n * (selected.has(id) ? cell.p1 : cell.p0);\n    if (selected.has(id)) offeredN += n;\n  }\n  assert(total > 0 && offered.every(id => seen.has(id)));\n  return { total, offeredN, estimatedCompletions: completed, increment: completed - baseline };\n}\n\nexport const training = [\n  { id: 'motor', n0: 100, y0: 10, n1: 100, y1: 12 },\n  { id: 'rules', n0: 100, y0: 40, n1: 100, y1: 70 },\n  { id: 'fluent', n0: 100, y0: 90, n1: 100, y1: 85 },\n];\nexport const heldout = [\n  { id: 'motor', n0: 100, y0: 10, n1: 100, y1: 10 },\n  { id: 'rules', n0: 100, y0: 40, n1: 100, y1: 65 },\n  { id: 'fluent', n0: 100, y0: 90, n1: 100, y1: 80 },\n];\nexport const target = training.map(({ id }) => ({ id, n: 100 }));\nconst model = fit(training), evaluation = fit(heldout);\nexport const policies = { none: [], risk: choose(model, 'risk'), uplift: choose(model, 'uplift'), response: choose(model, 'p1'), all: target.map(x => x.id) };\nexport const results = Object.fromEntries(Object.entries(policies).map(([name, offered]) => [name, { offered, ...estimate(evaluation, target, offered) }]));\nconsole.log(JSON.stringify({ model, results }, null, 2));\n```\n\n输入上限只是教学合同。零样本组直接拒绝；choose 的增量全部不大于零时返回空选择。正式系统还需考虑统计不确定性，不能把任意小的正点估计都当作值得采用。"
+    },
+    {
+      "heading": "本次实跑：同样提供 100 次，估计的增量不同",
+      "body": "代码已在 Node.js v26.14.0 执行，结果如下。目标人群为三类各 100 人，共 300 人；验收表中每类的两组各 100 人是估计用数据，不能直接当作这 300 人的实际经历。\n\n| 策略 | 提供提示的分组 | 提供次数 | 标准化估计通关数 / 300 | 相对全原流程的增量 |\n| --- | --- | --- | --- | --- |\n| 原流程 | 无 | 0 | 140 | 0 |\n| 训练风险最高 | motor | 100 | 140 | 0 |\n| 训练增量最高 | rules | 100 | 165 | +25 |\n| 训练提示后成功率最高 | fluent | 100 | 130 | −10 |\n| 所有人都提供 | 全部 | 300 | 155 | +15 |\n\n例如增量策略得到 100×0.10 + 100×0.65 + 100×0.90 = 165；全原流程是 10+40+90=140。“全部提供”超出了 100 次预算，仅用于展示不同分组可能抵消收益，不作为同预算赢家。\n\n这些是**合成留出表的加权点估计**，不是观察到了 25 个具体受益玩家，也不是已证明真实通关率提升。训练表的 +30 个百分点到了验收表变成 +25，说明选择依据与验收结果应分别保存；不能反过来重选后仍称最终验收。\n\n另用 625 组小计数组合与展开后的逐条成功数核对，检查排序同分、非正增量、目标人群比例变化及 29 项非法输入；输入不变、验收数据不参与选人也已检查。它们验证算术和数据边界，不验证因果假设、模型泛化或玩家体验。"
+    },
+    {
+      "heading": "接入 Cocos / Web：模型留在服务端，提示执行有固定边界",
+      "body": "首版建议离线拟合和审核策略，由服务端在合格机会到来时返回 experimentVersion、assignmentId、assignedT、hintId、expiresAt。Cocos 只显示已批准提示，不在每帧预测，也不由客户端重新抽实验组。原有状态机管理合格、待显示、已关闭和结束，避免重进面板反复提示。\n\n[Cocos Creator 3.8 LTS HTTP 文档](https://docs.cocos.com/creator/3.8/manual/en/advanced-topics/http.html) 当前展示 fetch 与 response.json()。可据此读取服务端决定；小游戏还要核对宿主请求接口与域名配置，不能仅凭编辑器预览认定可用。移动、PC/主机可沿用数据合同，网络与账号标识各自适配。本次未做引擎或设备实测。\n\n运行时没有语言模型调用。离线模型推断可提前批量计算，服务端按玩家、实验和特征版本保存结果；分配在实验期内固定，重新连接也不能换组。客户端只缓存该玩家、该版本且未过期的决定，不能把一种分组的提示结果共享给所有人。\n\n超时、未知分组、版本不符时保持原流程，不阻塞关卡；已分配但没成功显示，要同时保留分配与实际曝光，按原分组进入分析，并另报投递失败率。并发上限、排队与重试由服务端控制，客户端每次合格机会最多保留一份在途请求，场景结束拒绝迟到回包。\n\n上线前测请求与展示总延迟的 P50/P95、峰值请求量、缓存命中、加载失败和帧耗时；按离线训练/批量评分、服务端请求与存储核算费用。本次没有账单或延迟实测，不给节省比例。若采用端侧小表，只是把查询放在本地，分组、版本和效果验收仍然需要同样的约束。"
+    },
+    {
+      "heading": "验收真正的帮助，而不只是点击更多",
+      "body": "先预注册主要指标、观察窗和停止规则。在新的随机流量上比较冻结的候选策略与基线，报告样本量和与随机化单位一致的不确定性；不能每天看见一次正值就提前宣布胜利。数据少时先做整体 A/B，再讨论细分收益，不强行训练复杂模型。\n\n| 检查面 | 要保留的证据 |\n| --- | --- |\n| 主要结果 | 十分钟通关率差、各组人数与区间；模型排序在未参与选择的数据上验收 |\n| 体验护栏 | 关闭/投诉、退出、重复打断；通关提升是否伴随探索体验下降 |\n| 实验质量 | 预定分配比例、实际分配和曝光、重复身份、缺失结局、版本混用 |\n| 模型覆盖 | 未见分组、两边样本量、时间与关卡变化；风险预测准确不等于增量准确 |\n\n本例不研究长期留存，也不处理连续多次提示的累积效果；要迁移到这些目标，重新定义观察窗和试验单位。下面提示词可用于已有助手，输入仅用本文合成表或已批准的汇总数据：\n\n```text\n请审核一个新手提示实验，不替我编造玩家效果。\nT=1 是被分配提供新提示，T=0 保持原流程；原手动帮助不变。\nY=1 是分配后十分钟内通关，X 只能包含分配前特征。\n训练/验收按玩家隔离，目标三类各100人，最多提供100次。\n请指出：哪些字段可能泄漏；只比较点击者为何不合适；\n哪个分组缺少对照；风险排序与增量排序分别回答什么。\n根据附表手算五种策略，但将结果标为合成数据的点估计。\n最后列出上线仍缺的随机化、样本量、区间和体验证据。\n不要把个人受益当作可直接观察的标签；未知信息明确写未知。\n```\n\n本次未额外调用模型服务；审阅结论仍由开发和运营核对。"
+    },
+    {
+      "heading": "25 分钟练习：交一份策略，再交一条不能下的结论",
+      "body": "1. 4 分钟：写下自己的提示内容、合格机会和观察窗；没有工程就沿用本文。明确“分配提供”“成功显示”“点击”是三个字段。\n2. 6 分钟：运行代码，保存五行结果，手算 165 与 140。只改留出表的 rules.y1，确认选中的仍是 rules，而验收值会变化。\n3. 5 分钟：把三类训练增量都改为零或负数，检查增量策略不主动提供；再删掉一类对照样本，保留拒绝结果，不能填零续算。\n4. 7 分钟：在测试工程用固定配置展示与关闭一次提示，保存分配/曝光字段；没有工程就画状态流和返回 JSON，把设备测量标为待做。不要把练习直接接到真实玩家。\n5. 3 分钟：交训练表、冻结策略、独立验收表及实际输出，写下“这不证明某个具体玩家被提示救回”，并列出下一轮随机试验需要的证据。\n\n四项来源于 2026-12-05（Asia/Shanghai）联网检索并打开：EconML 0.16.0 文档、Fabric 2026-07-27 教程、Cocos 3.8 LTS 文档。本期是长期方法与原创实验，不是商业游戏案例复现或热点发布。未使用第三方素材；工具服务、数据与模型若进入正式项目，再按实际采用版本核实条款。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "EconML 0.16.0 — Meta-Learners：T-Learner 与使用边界（2026-12-05 核验）",
+      "url": "https://www.pywhy.org/EconML/spec/estimation/metalearners.html"
+    },
+    {
+      "title": "EconML 0.16.0 — Heterogeneous Treatment Effects：动机与选择偏差（2026-12-05 核验）",
+      "url": "https://www.pywhy.org/EconML/spec/motivation.html"
+    },
+    {
+      "title": "Microsoft Fabric — Create, train, and evaluate an uplift model（2026-07-27 更新；2026-12-05 核验，未运行）",
+      "url": "https://learn.microsoft.com/en-us/fabric/data-science/uplift-modeling"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS — HTTP Request：fetch 与 JSON 响应（2026-12-05 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/en/advanced-topics/http.html"
+    }
+  ]
+}
