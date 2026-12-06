@@ -58,6 +58,17 @@
   ],
   "reports": [
     {
+      "date": "2026-12-06",
+      "file": "2026-12-06.json",
+      "tags": [
+        "testing",
+        "gameplay",
+        "development"
+      ],
+      "title": "训练 AI 自动试玩：停止采样，不等于游戏结束",
+      "summary": "自动试玩总选近出口，问题可能出在采样结束的记录。用真正更新的 Q 表，对比误把截断当终局与误用重置观测，学会保留后续价值；附 Gymnasium / SB3 工具案例、Cocos/Web 接入和 25 分钟练习。"
+    },
+    {
       "date": "2026-12-05",
       "file": "2026-12-05.json",
       "tags": [

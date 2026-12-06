@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-06",
+  "tags": [
+    "testing",
+    "gameplay",
+    "development"
+  ],
+  "title": "训练 AI 自动试玩：停止采样，不等于游戏结束",
+  "summary": "自动试玩总选近出口，问题可能出在采样结束的记录。用真正更新的 Q 表，对比误把截断当终局与误用重置观测，学会保留后续价值；附 Gymnasium / SB3 工具案例、Cocos/Web 接入和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用训练方法 / 原创表格学习实验",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5、小游戏与移动游戏；PC/主机可迁移采样合同；实验使用 Node.js v26.14.0",
+  "sections": [
+    {
+      "heading": "场景：宝箱值 10 分，机器人为什么总拿 4 分离场",
+      "body": "一款地牢原型有两个选择：在岔路口直接离场，得到 4 分；向前一步来到宝箱旁，再开箱得到 10 分并结束。制作团队想训练自动试玩策略，却发现机器人总走近出口。先别急着改奖励：采样器为了控制单批工作量，在“走到宝箱旁”时停下并重置，把这条记录统一标成了 done。\n\n如果学习器把 done 理解成“后面再也没有奖励”，就会把走向宝箱的价值学成零。**游戏规则定义的终点，与训练程序暂时收工的边界，要分别记录。** 本期用三条固定经验真正更新一张 Q 表，观察两类边界错误如何改变选择。\n\n这里的 AI 是强化学习中的表格 Q 学习：从动作、奖励和后续状态估计长期价值，不是大语言模型，也没有神经网络。状态机负责游戏结算与重置；复杂项目可让行为树执行选中的动作，寻路负责怎么到达。它们可以协作，但本例这样的小地图用规则或搜索就能解决，训练只是为了看清数据问题。场景、代码和提示词均为原创教学示例。"
+    },
+    {
+      "heading": "先分清两种“到时”：玩法倒计时和采样预算",
+      "body": "[Gymnasium 的时间限制教程](https://gymnasium.farama.org/tutorials/gymnasium_basics/handling_time_limits/) 当前标注兼容 1.4.0，分别使用 terminated 表示任务终止、truncated 表示任务之外的截断。对采用后续价值估计的更新，真正终止才去掉后续项；采样截断仍用停止处的实际状态估值。\n\n| 发生的事 | 本例如何记录 | 还能估计后续奖励吗 |\n| --- | --- | --- |\n| 开箱或主动离场，规则结算 | terminated=true | 否，只用本步奖励 |\n| 角色仍能行动，采样预算耗尽 | terminated=false、truncated=true | 能，用截断处状态 |\n| 游戏规定只剩一回合，到时强制结算 | 属于任务终止 | 否；此前观测应包含剩余回合 |\n| 崩溃、断连，拿不到可信下一状态 | 数据异常，另行隔离 | 不能随便填零或拿出生点代替 |\n\n[Time Limits in Reinforcement Learning](https://arxiv.org/abs/1712.00378) 讨论了“限时就是任务目标”和“限时仅方便训练”的区别：前者需要让策略知道剩余时间，后者保留部分轨迹末尾的价值。本文核验的是 ICML 2018 论文的 arXiv v4（2022-01-27）摘要和版本记录，未复现论文实验；这是一项长期方法，非今日新闻。\n\n因此，若策划真的规定只能行动一次，拿 4 分离场可能正是正确选择。不能为了让机器人走远，就把玩法失败改成 truncated。先确定任务，再决定标志；日志里保留原因，避免只剩一个 timeout 字符串。"
+    },
+    {
+      "heading": "从记录到学习：本步拿多少，加上后面还能拿多少",
+      "body": "Q(s,a) 表示在状态 s 采取动作 a 后，对折扣累计奖励的估计。本例折扣 γ=0.9、学习率 α=0.5：目标 y 是“本步奖励＋0.9×下一状态最好动作的 Q”；真正终止时 y 只剩本步奖励。每次更新将旧值向 y 移动一半。折扣是目标定义，不是成功概率。\n\n实施时先保存 s、action、reward、实际 nextState、terminated、truncated，再做 reset。增加 episodeId、stepId、规则版本与结束原因，便于发现串局。学习器能因任一结束标志进入新局，却不能因此统一清零价值延续。\n\n下面固定三条经验：宝箱旁开箱得 10；岔路口前进得 0、到宝箱旁被采样截断；岔路口离场得 4。它们是手工构造的合法转移，反复回放 40 轮，并非在线探索日志。宝箱状态的经验已单独提供；实际采样若总从岔路口出发、走一步就重置，永远看不到开箱，单改标志也学不到缺失的奖励，需要延长采样或安排覆盖该状态的起点。\n\n三组共用完全相同的经验与参数，只改边界处理。done-mask 故意把所有截断当终局；reset-observation 保留后续项，却故意把宝箱旁的观测换成新一局岔路口。保存为 q-boundary.mjs，执行 node q-boundary.mjs，无额外依赖：\n\n```javascript\n/**\n * @file Learn a tiny route policy with three episode-boundary treatments.\n * @author liliwei\n * @date 2026-12-06\n * @LastEditors liliwei\n * @LastEditTime 2026-12-06\n */\nimport assert from 'node:assert/strict';\nconst modes = ['correct', 'done-mask', 'reset-observation'];\n/**\n * @param {number} reward Immediate reward.\n * @param {number} nextValue Best action value at the actual next state.\n * @param {boolean} terminated Task terminal flag.\n * @param {boolean} truncated External sampling boundary flag.\n * @param {string} mode Boundary treatment; done-mask is deliberately wrong.\n * @returns {number} One-step target with discount 0.9.\n */\nexport function target(reward, nextValue, terminated, truncated, mode) {\n  assert(Number.isFinite(reward) && Number.isFinite(nextValue));\n  assert(typeof terminated === 'boolean' && typeof truncated === 'boolean');\n  assert(modes.includes(mode));\n  const stop = terminated || (mode === 'done-mask' && truncated);\n  return reward + (stop ? 0 : 0.9 * nextValue);\n}\n/**\n * @param {string} mode One of the three comparison modes.\n * @param {number} epochs Replay passes over three fixed transitions.\n * @returns {object} Learned values; no exploration or neural network.\n */\nexport function train(mode, epochs = 40) {\n  assert(modes.includes(mode));\n  assert(Number.isInteger(epochs) && epochs >= 1 && epochs <= 1000);\n  const q = { fork: { continue: 0, exit: 0 }, chest: { collect: 0 } };\n  // s, action, reward, actual next state, terminated, truncated\n  const rows = [\n    ['chest', 'collect', 10, null, true, false],\n    ['fork', 'continue', 0, 'chest', false, true],\n    ['fork', 'exit', 4, null, true, false],\n  ];\n  for (let epoch = 0; epoch < epochs; epoch++) {\n    for (const [s, a, r, next, term, trunc] of rows) {\n      const observed = mode === 'reset-observation' && trunc ? 'fork' : next;\n      const value = term ? 0 : Math.max(...Object.values(q[observed]));\n      const y = target(r, value, term, trunc, mode);\n      q[s][a] += 0.5 * (y - q[s][a]);\n    }\n  }\n  return q;\n}\nfor (const mode of modes) {\n  const q = train(mode);\n  const action = q.fork.continue > q.fork.exit ? 'continue' : 'exit';\n  console.log(JSON.stringify({ mode, q, action }));\n}\n```\n\n本代码仅做小规模表格学习，不是完整的 DQN/PPO 训练器。它没有探索调度、神经网络、批量采样或模型部署功能；更新值由奖励计算得到，路线选择没有写死成“正确版本一定继续”。"
+    },
+    {
+      "heading": "本次实跑：同一批经验，学出了三种前进价值",
+      "body": "正文代码在 Node.js v26.14.0 实际执行。下表 Q 值保留三位小数；另用独立规则走完所选路线，评价时没有人为的一步采样截断，且关闭学习。\n\n| 处理方式 | Q：前进 / 离场 | 最终路线 | 实际总奖励 | 折扣回报 |\n| --- | --- | --- | --- | --- |\n| correct | 9.000 / 4.000 | 前进，再开箱 | 10 | 9 |\n| done-mask | 0.000 / 4.000 | 直接离场 | 4 | 4 |\n| reset-observation | 3.600 / 4.000 | 直接离场 | 4 | 4 |\n\n正确版把开箱价值向前传一步，所以前进约为 0＋0.9×10=9。第二版切掉了这一步的未来。第三版错误地拿岔路口最好动作的约 4 分来估值，得到 3.6，仍不如直接离场。两种错误都可能让训练正常结束、数值稳定，却解决了错误的问题。\n\n另将 1–40 轮、三种模式的 120 次拟合与独立闭式结果核对；检查了 24 项结束标志/奖励组合和 14 项非法输入，并验证新训练不继承旧表。terminated 与 truncated 同时为真时，真正终止仍优先，不能加未来奖励。这些检查证明本例数值与合同相符，不是商业游戏通关率、收敛速度或玩家体验的测量。"
+    },
+    {
+      "heading": "公开工具案例：SB3 的自动重置为什么容易接错",
+      "body": "[Stable Baselines3 的 VecEnv 文档](https://stable-baselines3.readthedocs.io/en/master/guide/vec_envs.html) 说明其接口返回 obs、rewards、dones、infos，与 Gymnasium 单环境的五项返回值不同。环境自动重置后，结束位置返回的 obs 已是新一局起点；上一局真实末状态放在 infos[i][\"terminal_observation\"]，截断信息放在 infos[i][\"TimeLimit.truncated\"]。\n\n迁移启发是：**确认适配器交回的“下一观测”属于哪一局。** 本例 reset-observation 就模拟了拿出生点替代宝箱旁的错误；它不是指 SB3 自身有这个缺陷。使用现成算法时先核对其数据流，别再手工重复补一次价值或奖励。\n\n本次打开的 master 文档标题为 2.10.0a0，是开发文档快照，不据此宣称稳定版已发布。本文未安装 SB3/Gymnasium，也没有运行它们的训练器。采用时固定实际软件版本，先在极小环境核对四元组/五元组、自动重置时机与最终观测字段；不同向量环境不能仅凭名字相似直接复用适配代码。\n\n给已有编程助手的审阅提示词如下；将实际适配代码与两条脱敏记录附在末尾，不要求助手猜库版本：\n\n```text\n审阅这个自动试玩环境的边界处理。依据附带规则与实际 API 版本，不修改奖励。\n分别追踪：任务成功、任务失败、采样步数耗尽、真正限时玩法、崩溃。\n逐项列出：是否重置、terminated/truncated、用于学习的实际下一观测、所属 episodeId。\n重点检查自动重置后的 obs 是否被误当上一局末状态，是否重复补偿奖励。\n给出两个最小反例：0 分前进后仍可获得 10；真正终局后不得追加下一局价值。\n缺少末状态或版本信息时标未知，并写出要补的记录。不要声称未执行的测试通过。\n```"
+    },
+    {
+      "heading": "接到 Cocos / Web：先做制作侧采样，再交付冻结策略",
+      "body": "先把纯规则 step 与画面表现拆开：提交动作、完成这一逻辑步结算、复制观测和奖励，再决定收集下一步还是重置。不要把每个渲染帧都当成一次策略决策，也不要从重置后的节点倒推末状态。试玩桥接层保存完整转移，训练放在开发机或受控训练服务。\n\n[Cocos Creator 3.8 LTS 生命周期文档](https://docs.cocos.com/creator/3.8/manual/en/scripting/life-cycle-callbacks.html) 中的 onDisable 会随组件禁用或节点失活触发。它不自带“玩家死亡”的业务含义；面板关闭、对象回收不能一概发出 terminated。让玩法状态机显式产生结算原因，采样器单独管理预算。暂停恢复、切场景和对象池复用都需要专门回放核对。本期未运行 Cocos 或真机。\n\n小游戏、移动游戏与 Web/H5 首版可以只在制作侧用学到的策略找测试路线；运行时仍使用原来的规则 AI。若交付本例这样的冻结小表，放在端侧按状态查询，行为树或状态机负责执行；它没有云请求和按 token 计费，但查表、状态编码及多人同帧决策仍需测量，不能声称零延迟。PC/主机可以迁移同样的数据合同与边界测试。\n\n缓存键至少包含策略版本、规则版本及完整决策状态；限时玩法还要包含剩余时间。未知状态、表版本不匹配时回退到已批准规则；不要沿用上一局动作。扩大到神经策略时另测加载、P50/P95 推理延迟、峰值并发与帧预算，设置有界队列和超时降级。若改为云端，还需测网络往返、限流和断线，并按训练算力、推理请求和存储核算费用；本文没有这些账单或硬件结果。"
+    },
+    {
+      "heading": "验收与 25 分钟练习：保留停止原因，再解释路线变化",
+      "body": "评估至少同时记录任务成功/失败/采样截断数量、有效末状态覆盖率、实际总奖励、折扣回报及步数。训练时被截断的局不能悄悄从分母消失，也不能直接当作任务失败率；正式验收按玩法规定的时间范围完成，另报基础设施超时。比较方法时固定规则、种子和采样预算；真实训练用多个种子，保留分布，不用本例 9 对 4 的结果声称普遍收益。\n\n1. 4 分钟：画出岔路口、宝箱和出口，分别写“只采一步”和“玩法只许一步”的含义。手算前进的折扣回报 9。\n2. 6 分钟：运行正文代码，保存三行输出，指出两种错误分别用了哪个下一状态和哪个停止标志。\n3. 5 分钟：只把前进记录的 truncated 改为 false，正确版数值应保持；再设为真正终局，未来项应消失。把它当边界测试，不把改后的转移与旧玩法混用。\n4. 7 分钟：有测试工程就记录一次“动作结算—复制末状态—重置”的完整顺序；没有工程就手填两局 episodeId 和状态。用提示词或人工审阅，确认出生点没有串进上一局。\n5. 3 分钟：交输出、停止原因表与一个真正限时玩法的观测设计。注明本练习没有验证大模型、神经策略或引擎性能。\n\n四项正式来源于 2026-12-06（Asia/Shanghai）联网检索并打开。本文属于实用训练方法与原创可运行实验，不是前沿能力发布或商业游戏案例复现。未使用第三方素材；引入训练框架、模型权重或游戏数据时，按实际采用版本分别核实许可。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "Gymnasium — Handling Time Limits（页面标注兼容 1.4.0；2026-12-06 核验）",
+      "url": "https://gymnasium.farama.org/tutorials/gymnasium_basics/handling_time_limits/"
+    },
+    {
+      "title": "Pardo 等 — Time Limits in Reinforcement Learning（ICML 2018；arXiv v4，2022-01-27；本次核验摘要）",
+      "url": "https://arxiv.org/abs/1712.00378"
+    },
+    {
+      "title": "Stable Baselines3 — Vectorized Environments（master 2.10.0a0 开发文档快照；2026-12-06 核验，未安装）",
+      "url": "https://stable-baselines3.readthedocs.io/en/master/guide/vec_envs.html"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS — Life Cycle Callbacks（2026-12-06 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/en/scripting/life-cycle-callbacks.html"
+    }
+  ]
+}
