@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-07",
+  "title": "验收 AI 超分：画面不闪了，也可能只是拖影",
+  "summary": "神经超分的静态截图很锐，移动和切镜头时却可能留下旧画面。用可运行的时序累积实验，分开真实变化、采样闪动与历史残留；附 DLSS / FSR 公开案例、Cocos/Web 验收步骤和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法 · 原创模拟",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5 与小游戏：迁移验收方法；移动、PC/主机：按实际图形后端接入",
+  "tags": [
+    "performance",
+    "testing",
+    "development"
+  ],
+  "sections": [
+    {
+      "heading": "场景：发光箭头消失后，背景为什么还亮着",
+      "body": "一款遗迹游戏准备降低场景渲染分辨率，再用神经超分重建输出。静止截图里石纹更清楚，角色快速经过发光路标时，背景却可能留下浅浅的影子。团队计算“相邻帧差异”，发现开超分后数字更小，于是认为画面更稳定。\n\n这个判断漏了一个问题：**路标已经离开，画面本来就应该改变。** 把旧亮度拖到下一帧，也会让变化量下降。需要同时检查细节、时序误差和响应真实变化的能力。\n\n本期 AI 指运行时的神经图像重建；不涉及生成关卡、强化学习或 NPC 决策。时序累积本身也能由传统图形算法实现，不能只因使用历史帧就称为 AI。下方代码是原创的单像素标量模拟，用来验收指标的含义，没有神经网络、空间放大、运动估计或真实游戏截图，不能代替超分 SDK。"
+    },
+    {
+      "heading": "公开案例：看清模型版本，也看清历史信息",
+      "body": "[NVIDIA 2026-01-14 的 DLSS 4.5 技术文章](https://developer.nvidia.com/blog/nvidia-dlss-4-5-delivers-super-resolution-upgrades-and-new-dynamic-multi-frame-generation/) 介绍了用于 Super Resolution 的第二代 Transformer 模型。这里引用的是既有版本案例，不声称它是今天的最新版本，也不把超分与生成中间帧混为一谈；本次未安装或运行 DLSS。\n\n作为可阅读的传统时序对照，[FSR 2.3.3 技术文档](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-temporal/) 展示了历史重投影、遮挡变化处理和累积流程，并说明 reactive mask 可让特定区域减少对历史的依赖，尤其用于透明混合物体。这里特指非神经的 FSR 2，不能把判断推广到整个 FSR 品牌的其他版本。\n\n[GPUOpen 的 Super Resolution 示例](https://gpuopen.com/manuals/fidelityfx_sdk/samples/super-resolution/) 列出 3.1.4 / 2.3.3 选择、粒子与掩码开关，以及模拟非连续相机变化的 Reset Upscaling。它适合启发一份可控测试菜单；页面要求 Windows、DX12 或 Vulkan，不能当作可直接导入 Cocos H5 的插件。本期只阅读文档，没有编译示例。\n\n可迁移的重点是让“历史何时可用”可观察、可复现。真实算法有自己的输入与重置合同，下面的布尔开关不是它们的掩码实现。"
+    },
+    {
+      "heading": "先定实验合同：静止的闪动，与应该发生的变化",
+      "body": "把同一屏幕位置的亮度简化到 0–1 的线性空间，连续观察八步。这里没有物体运动向量，只研究这个位置何时不该沿用历史；真实移动表面通常要先把上一帧采样位置重投影到当前帧，再判断有效性。\n\n- static：真实亮度一直为 0.5，当前采样交替为 0.4、0.6，模拟静态采样波动。\n- changed：当前采样和真值均为 [0,0,1,1,0,0,0,0]，模拟亮物体出现再消失。这里没有采样噪声。\n- alpha=0.25：有效历史占 0.75，当前采样占 0.25；首步或历史无效时直接使用当前采样。它只是教学权重。\n- gated-history：在 changed 的第 3、5 步将历史标为无效。标志由我们事先给出，代表理想判定，绝不是代码自动发现了遮挡或光照变化。\n\n比较三种方式：只看当前、无条件沿用历史、按有效性沿用历史。保持输入完全一致，不边看结果边调权重。\n\n评价同时保留 MAE（输出与独立真值的平均绝对误差）和 change（相邻输出的平均绝对差）。后者只是朴素变化量，包含正常运动，不能直接叫“闪烁率”。真值只进入评分，不参与累积。"
+    },
+    {
+      "heading": "可运行实验：先把错误的“更稳”做出来",
+      "body": "保存为 temporal-audit.mjs，执行 node temporal-audit.mjs，无额外依赖。数组下标从 0 开始；valid[0] 无论是什么，首步都没有可用历史。\n\n```javascript\n/**\n * @file Audit temporal accumulation using synthetic linear-light scalar traces.\n * @author liliwei\n * @date 2026-12-07\n * @LastEditors liliwei\n * @LastEditTime 2026-12-07\n */\nimport assert from 'node:assert/strict';\n\n/** @param {number[]} values Nonempty normalized samples. @returns {void} */\nfunction check(values) {\n  assert(Array.isArray(values) && values.length > 0 && values.length <= 10000);\n  for (const x of values) assert(Number.isFinite(x) && x >= 0 && x <= 1);\n}\n\n/**\n * @param {number[]} current Current-frame samples in linear light.\n * @param {boolean[]} valid Whether the reprojected history is usable at each step.\n * @param {number} alpha Current-frame weight, from 0 to 1.\n * @returns {number[]} Accumulated outputs; the first step always starts fresh.\n */\nexport function accumulate(current, valid, alpha) {\n  check(current);\n  assert(Array.isArray(valid) && valid.length === current.length);\n  for (const x of valid) assert(typeof x === 'boolean');\n  assert(Number.isFinite(alpha) && alpha >= 0 && alpha <= 1);\n  const out = [];\n  for (let i = 0; i < current.length; i++) {\n    const fresh = i === 0 || !valid[i];\n    out.push(fresh ? current[i] : alpha * current[i] + (1 - alpha) * out[i - 1]);\n  }\n  return out;\n}\n\n/**\n * @param {number[]} output Reconstructed samples.\n * @param {number[]} reference Independently defined ground truth.\n * @returns {{mae:number, change:number}} Error and naive adjacent-frame change.\n */\nexport function score(output, reference) {\n  check(output); check(reference); assert.equal(output.length, reference.length);\n  let error = 0, change = 0;\n  for (let i = 0; i < output.length; i++) {\n    error += Math.abs(output[i] - reference[i]);\n    if (i > 0) change += Math.abs(output[i] - output[i - 1]);\n  }\n  return { mae: error / output.length, change: output.length > 1 ? change / (output.length - 1) : 0 };\n}\n\nexport const cases = [\n  { name: 'static', current: [.4,.6,.4,.6,.4,.6,.4,.6],\n    reference: Array(8).fill(.5), valid: [false,true,true,true,true,true,true,true] },\n  { name: 'changed', current: [0,0,1,1,0,0,0,0],\n    reference: [0,0,1,1,0,0,0,0], valid: [false,true,false,true,false,true,true,true] }\n];\nfor (const c of cases) {\n  for (const mode of ['current-only', 'blind-history', 'gated-history']) {\n    const valid = mode === 'gated-history' ? c.valid : Array(c.current.length).fill(true);\n    const output = accumulate(c.current, valid, mode === 'current-only' ? 1 : .25);\n    console.log(JSON.stringify({ case: c.name, mode, output, ...score(output, c.reference) }));\n  }\n}\n```\n\n若把所有 valid 都设为 false，就退化为只看当前：历史残留没有了，静态样本的波动也原样保留。因此不能把“每帧清空历史”当作已经解决了重建质量。真实系统还要识别误拒绝和漏拒绝，并处理空间信息。"
+    },
+    {
+      "heading": "本次实跑：变化更小，误差却更大",
+      "body": "正文代码已在 Node.js v26.14.0 执行。下表均为无量纲模拟数值，保留四位小数。\n\n| 场景 | 方式 | MAE：相对真值 | change：相邻变化 |\n| --- | --- | --- | --- |\n| 静态波动 | 只看当前 | 0.1000 | 0.2000 |\n| 静态波动 | 无条件历史 | 0.0393 | 0.0306 |\n| 静态波动 | 按有效性历史 | 0.0393 | 0.0306 |\n| 出现再消失 | 只看当前 | 0.0000 | 0.2857 |\n| 出现再消失 | 无条件历史 | 0.2762 | 0.1052 |\n| 出现再消失 | 按有效性历史 | 0.0000 | 0.2857 |\n\n静态片段里，累积降低了本组波动和误差；这不是所有噪声分布下都成立的证明。变化片段里，无条件历史的 change 看起来更好，但第 5 步真值已回到 0，输出仍为 0.328125；到第 8 步还残留约 0.1384。它把应该发生的变化拖慢了。\n\n按有效性版本在变化处得到零误差，是因为当前样本恰好无噪声，而且我们给了正确标志。真实重建无法据此承诺零拖影；识别历史是否可信，正是待验证的部分。\n\n另用独立的分段加权和公式核对 6,480 组输入、标志与权重组合，并检查 16 项非法输入、重置后不受旧历史污染、单步与输入不变性。以上验证的是算术和指标合同，没有测量 DLSS/FSR 质量、GPU 耗时或玩家体验。"
+    },
+    {
+      "heading": "迁移到 Cocos / Web：先搭可回放的验收场景",
+      "body": "先在测试工程固定四段回放：静止细线与栅栏、角色横移露出背景、透明粒子出现后消失、相机瞬移到另一房间。另加独立 UI 文字层。每次用相同输入、相机轨迹和时间步长；截图按逻辑帧编号对齐，避免把两次运行的时间差当成算法差。\n\n[Cocos Creator 3.8 LTS 的 RenderTexture 文档](https://docs.cocos.com/creator/3.8/manual/en/asset/render-texture.html) 展示了 Camera.targetTexture 和 readPixels，可作为采集链路的入口。实际接法仍需确认读取时机、坐标朝向、色彩空间和输出分辨率；普通颜色 RT 不会自动提供完整的运动向量、深度或历史有效性信息。\n\n1. 先建立原生输出分辨率的参考回放，再与候选重建对齐。固定曝光与色调映射；采样随机性另行记录，参考本身也要检查稳定性。\n2. 逐帧保存构建号、SDK/模型版本、输入与输出尺寸、相机标识、切镜事件及实际重置信号。按实际 SDK 合同处理相机不连续变化；局部遮挡变化与全局切镜不能混成同一个事件。\n3. 对粒子、细线和新露出背景分别看局部序列，别只对整张图求平均。UI 单独核对文本清晰度及合成顺序，避免场景收益掩盖文字损伤。\n4. 采集与计时分两轮。readPixels 及文件写入可能影响帧耗时，不把开着逐帧回读的结果当正常运行性能；先测采集开销。\n\nWeb/H5、小游戏和移动项目都能复用这份验收合同。没有合适的时序或神经后端时，就先验证现有缩放方式；RenderTexture 不是 DLSS 接口。PC/主机也要按硬件、图形 API 与平台支持分别核对，不能因桌面通过就外推到手机。本期未运行 Cocos 或设备测试。"
+    },
+    {
+      "heading": "正式验收：质量、响应和成本分别记录",
+      "body": "| 检查面 | 要留下的证据 |\n| --- | --- |\n| 静态质量 | 细线可见性、边缘与纹理误差；固定色彩空间、分辨率和裁剪区域 |\n| 动态质量 | 遮挡边缘残留、透明粒子拖影、切镜后恢复过程；按事件列出连续帧 |\n| 时序统计 | 在有效对应区域看重投影后的误差；遮挡、新出现区域单列，不能全部丢弃 |\n| 性能与响应 | 真实渲染及重建耗时、帧时间 P50/P95、输入响应；帧生成另开一组 |\n| 资源 | 模型/SDK 体积、初始化、历史缓冲显存、带宽、长时间功耗与温升 |\n\n本方案讨论端侧 GPU 推理，无逐帧云 API 计费；代价是计算、显存、带宽和设备负载。历史缓冲按相机与渲染上下文管理，切场景不沿用不相关画面；模型资源可以复用，图像历史不能跨相机随意共享。负载不达标或后端不支持时，回退已验收的原生渲染/空间缩放方案，并分别比较质量与耗时。没有实测，不填帧率收益或节省比例。\n\n云游戏若采用服务器端重建，还要单列编码、传输与显示延迟；这不等于把每帧截图发给通用生图 API。本期不实现该方案，也没有云账单。\n\n可给已有助手如下审阅模板，输入只需本文数字或获准的测试记录；本次未另行调用模型：\n\n```text\n请审阅超分验收记录，不要根据单张截图或平均 FPS 判定成功。\n输入：平台与构建、SDK/模型版本、输入/输出尺寸、固定回放、\n切镜与历史重置事件、逐帧局部误差、无采集时的性能数据。\n分别判断：静态采样波动、正常画面变化、历史残留。\n检查“相邻差更小”是否可能来自拖影；缺参考或缺对应关系时写未知。\n输出：可复现片段、证据帧号、已证实结论、待测项。\n不要把标量模拟当神经模型实测，不要编造移动端性能。\n```\n\n本例只用自造数字，没有第三方素材。正式分发 SDK、权重和示例资源时，分别核对所选版本的许可及目标平台条件；能阅读文档不等于已获得全部交付权限。"
+    },
+    {
+      "heading": "25 分钟练习：交一个更平稳、却更错误的反例",
+      "body": "1. 4 分钟：手写 changed 的八步真值，圈出第 3、5 步；说明为什么这两次变化应该保留。\n2. 6 分钟：运行代码，保存六行输出。手算第 5 步的 0.75×0.4375＝0.328125，解释残留来自哪里。\n3. 5 分钟：漏掉第 5 步的无效标志，再把静态片段全部标为无效；分别观察拖影与波动，记录失败边界。\n4. 7 分钟：有测试工程就制作一次横移露背景或切镜回放，标注参考与候选的同一逻辑帧；没有工程就交采集字段与四段测试脚本，明确尚未实测。\n5. 3 分钟：交实际输出、一个错误指标结论、一个修正后的验收条件，以及下一步需要测的设备开销。\n\n四项正式来源于 2026-12-07（Asia/Shanghai）联网检索并打开。本文属于长期验收方法与原创模拟；DLSS 4.5 是既有神经工具案例，FSR 2.3.3 是传统时序对照，不是今日新品新闻或商业游戏效果复现。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "NVIDIA Technical Blog — DLSS 4.5：第二代 Transformer 超分（2026-01-14；2026-12-07 核验）",
+      "url": "https://developer.nvidia.com/blog/nvidia-dlss-4-5-delivers-super-resolution-upgrades-and-new-dynamic-multi-frame-generation/"
+    },
+    {
+      "title": "GPUOpen — FidelityFX Super Resolution 2.3.3：历史累积与 reactive mask（2026-12-07 核验）",
+      "url": "https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-temporal/"
+    },
+    {
+      "title": "GPUOpen — Super Resolution 示例：3.1.4 / 2.3.3、重置与掩码开关（2026-12-07 核验）",
+      "url": "https://gpuopen.com/manuals/fidelityfx_sdk/samples/super-resolution/"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS — RenderTexture：相机输出与 readPixels（2026-12-07 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/en/asset/render-texture.html"
+    }
+  ]
+}
