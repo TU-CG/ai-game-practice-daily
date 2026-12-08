@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-08",
+  "tags": [
+    "assets",
+    "content",
+    "development"
+  ],
+  "title": "让 AI 配音带动口型：用音频时间轴处理暂停与跳播",
+  "summary": "神经配音生成了口型标记，暂停对白或跳回上一句后，嘴巴却可能对不上声音。用可运行的时间轴实验，分开生成回调、音频位置与画面更新；附 Azure Speech 公开案例、Cocos/Web 接入、商用条件和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法 · 原创时序实验",
+  "scope": "Cocos Creator 3.8.x（源码核对 v3.8.8）/ Web、H5、小游戏与移动游戏；PC/主机可迁移时间轴合同",
+  "sections": [
+    {
+      "heading": "场景：暂停对白之后，嘴巴跑到了下一句话",
+      "body": "一款冒险游戏让向导讲解机关。制作团队用神经语音合成生成对白，同时拿到口型标记；程序按“开始播放后经过了多久”切换嘴形。正常播放看似没问题，打开背包暂停语音、返回后继续，嘴巴却已经演到后半句。\n\n**口型要回答“这段音频现在播到哪里”，而不是“游戏过去了多久”。** 生成服务返回事件的时刻、播放器的媒体位置、画面刷新时刻，是三个不同概念。一个标记提前下载完，不代表应该立即在脸上显示。\n\n这里的 AI 是制作期神经语音合成；口型 ID 是对应发音的视觉姿态标记。时间轴查找属于确定性程序，不是强化学习。对话状态机管理加载、播放、暂停和结束，行为树可决定何时说话；它们不负责凭空猜出发音时间。本期是原创教学场景与手写数据，没有调用语音服务、生成音频、运行 Cocos 或真机。"
+    },
+    {
+      "heading": "公开工具案例：取得同一次合成的声音与标记",
+      "body": "[Azure Speech 的 viseme 文档](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/how-to-speech-synthesis-viseme) 说明神经 TTS 可以同时提供音频与口型事件：22 类 ID，0 表示静音；Audio offset 是相对输出音频的起点，单位为 100 纳秒的 tick。因此秒数等于 ticks / 10,000,000。多个音素可以共用一个嘴形，不能把 ID 当作字母编号。\n\n[官方语言支持表的 Visemes 部分](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support?tabs=tts#visemes) 当前列出 zh-CN 支持 ID 与 blend shapes，en-US 还支持 SVG。能合成某种语言，不等于所有动画输出都支持；先核对实际 voice、locale、地区和输出类型，再做短句探针。\n\n本期仅使用 ID 时间轴，不接 SVG 或 3D 面部权重。上面是既有工具案例，按 2026-12-08 文档快照引用；viseme 指南更新于 2026-02-25，不是今日发布新闻。未安装 Speech SDK，落地时记录真实 SDK 与声音标识，不能把本文当成某个依赖组合的兼容性测试。"
+    },
+    {
+      "heading": "制作步骤：先冻结音频，再批准嘴形轨道",
+      "body": "1. 先批准对白和声音选择。用同一次合成返回的音频、事件和任务标识建立一组资产；不要用第一次的标记配第二次重新生成的声音，即使文字相同。\n2. 保留原始 offset 与单位，导入时统一转成秒。检查 ID 范围、时间单调和音频时长；重复起点或乱序先追溯原因，不通过排序、去重悄悄掩盖异常。\n3. 让美术把 ID 映射到自有嘴形图或绑定姿态，再试听校正。少量图可以合并多个 ID，但映射应显式保存。闭唇音与静音都可能是闭嘴，不能把 ID 差异直接当作可见画面错误。\n4. 首版只用未经剪切、变速的整段声音。若去掉开头静音，所有标记必须做同样的时间变换；若重新配音，就重新对齐。登记音频哈希、时长、语言、声音、轨道与嘴形映射版本。\n5. 将音频和轨道一起批准、一起发布。没有合格轨道时保留字幕和中性表情；口型失败不应让任务剧情无法继续。\n\n本例约定每个标记从自身起点生效，到下一标记之前结束，即左闭右开；首标记之前、音频结束及非播放状态统一显示中性 ID 0。最后一个标记保持到音频结束，不自动推断中途静音。暂停时收口是本例的产品选择，也可以约定冻结当前姿态，但必须统一实现与测试。"
+    },
+    {
+      "heading": "可运行实验：每次按当前播放位置重新查找",
+      "body": "保存为 viseme-clock.mjs，执行 node viseme-clock.mjs，无额外依赖。下面的六个标记和八个观察点全是手工构造，不是 Azure 返回值，也不对应一段实际录音。编译后保存独立快照，查询支持向前或向后跳播，不依赖上一次查询的位置。\n\n```javascript\n/**\n * @file Sample an approved mouth timeline using the audio playback position.\n * @author liliwei\n * @date 2026-12-08\n * @LastEditors liliwei\n * @LastEditTime 2026-12-08\n */\n/**\n * @param {{ticks:number,id:number}[]} events Strictly ordered cue starts.\n * @param {number} duration Audio duration in seconds, within (0, 3600].\n * @returns {(seconds:number,status:string)=>number} Stateless viseme lookup.\n */\nexport function compileMouth(events, duration) {\n  if (!Number.isFinite(duration) || duration <= 0 || duration > 3600 ||\n      !Array.isArray(events) || events.length === 0) throw Error('Invalid track');\n  let previous = -1;\n  const cues = Array.from(events, event => {\n    if (!event || !Number.isSafeInteger(event.ticks) || event.ticks < 0 ||\n        event.ticks <= previous || event.ticks / 1e7 >= duration ||\n        !Number.isInteger(event.id) || event.id < 0 || event.id > 21) {\n      throw Error('Invalid cue');\n    }\n    previous = event.ticks;\n    return { seconds: event.ticks / 1e7, id: event.id };\n  });\n  /** @param {number} seconds Media position. @param {string} status Playback state. @returns {number} ID, or neutral 0. */\n  return (seconds, status) => {\n    if (!Number.isFinite(seconds) || seconds < 0 ||\n        !['idle', 'playing', 'paused', 'ended'].includes(status)) throw Error('Invalid playback');\n    if (status !== 'playing' || seconds >= duration) return 0;\n    let low = 0, high = cues.length;\n    while (low < high) {\n      const mid = Math.floor((low + high) / 2);\n      if (cues[mid].seconds <= seconds) low = mid + 1;\n      else high = mid;\n    }\n    return low === 0 ? 0 : cues[low - 1].id;\n  };\n}\n\nconst mouth = compileMouth([\n  { ticks: 0, id: 0 }, { ticks: 1000000, id: 21 },\n  { ticks: 2500000, id: 1 }, { ticks: 5000000, id: 0 },\n  { ticks: 7500000, id: 7 }, { ticks: 10000000, id: 0 },\n], 1.2);\nconst samples = [\n  ['start', 0, 0, 'playing'], ['beforePause', 0.3, 0.3, 'playing'],\n  ['paused', 0.6, 0.3, 'paused'], ['resume', 0.8, 0.3, 'playing'],\n  ['afterStall', 1.05, 0.55, 'playing'], ['seekBack', 1.1, 0.15, 'playing'],\n  ['seekForward', 1.12, 0.8, 'playing'], ['ended', 1.5, 1.2, 'ended'],\n];\nfor (const [name, wall, audio, status] of samples) {\n  console.log(JSON.stringify({ name, wall, audio, status,\n    audioClock: mouth(audio, status), wallClock: mouth(wall, status) }));\n}\n```\n\n二分查找找到最后一个“起点不晚于当前位置”的标记；查询只读，不会触发一串动画事件。若一帧跨过三个嘴形，下一帧直接呈现当前那个，不把错过的嘴形排队补播。这样能避免继续落后，却不能恢复掉帧期间没显示的画面，也不能证明动画自然。此处没有插值、协同发音或真实音频解码。"
+    },
+    {
+      "heading": "本次实跑：恢复和跳播时，两个时钟给出不同答案",
+      "body": "正文代码在 Node.js v26.14.0 实际执行。两列用同一轨道和相同播放状态，只改变查询时钟；wall 是从启动时起的经过时间，audio 是人为给定的媒体位置，单位均为秒。\n\n| 观察点 | wall / audio | 状态 | 按音频位置的 ID | 按经过时间的 ID |\n| --- | --- | --- | --- | --- |\n| 开始 | 0 / 0 | playing | 0 | 0 |\n| 暂停前 | 0.30 / 0.30 | playing | 1 | 1 |\n| 暂停中 | 0.60 / 0.30 | paused | 0 | 0 |\n| 恢复 | 0.80 / 0.30 | playing | 1 | 7 |\n| 一次延迟刷新后 | 1.05 / 0.55 | playing | 0 | 0 |\n| 向后跳播 | 1.10 / 0.15 | playing | 21 | 0 |\n| 向前跳播 | 1.12 / 0.80 | playing | 7 | 0 |\n| 结束 | 1.50 / 1.20 | ended | 0 | 0 |\n\n恢复时声音仍在 0.30 秒，应该取 0.25 秒起的 ID 1；经过时间却落到 0.75 秒起的 ID 7。向后跳播还能说明：只允许指针递增的实现，即使暂停计时正确，也可能找不回前面的标记。\n\n八个观察点有三处 ID 不一致；它只是这份输入的逻辑差异，不是模型错误率或真实口型同步率。另对 0–1300 毫秒以倒序查询四种状态，共 5,204 次，与独立手写区间预期一致；27 项非法输入检查通过，并核对了轨道快照隔离、末尾收口和输入不变。没有测量声音质量、设备输出延迟或帧率。"
+    },
+    {
+      "heading": "接入 Cocos / Web：读取播放位置，避免另起一套计时",
+      "body": "[Cocos 引擎 v3.8.8 的 AudioSource 源码](https://raw.githubusercontent.com/cocos/cocos-engine/v3.8.8/cocos/audio/audio-source.ts) 明确 currentTime 以秒读写，playing 反映播放状态；设置位置会调用异步 seek。play 在已播放时会重启，在暂停后恢复。首次 Web 播放还受用户交互限制。因此不能每帧调用 play，也不能从调用 play 的时刻假定声音已经响起。\n\n接入建议如下，尚未在本期运行：\n\n1. 对话管理器绑定一个对白 AudioSource、对应轨道和本次播放代号，预载嘴形资源。先确认当前音频和轨道属于同一批准版本。\n2. update 只采样当前媒体位置：读取 source.currentTime，用实际播放状态决定是否显示中性，再调用编译好的查询函数。ID 未变就不重复赋 SpriteFrame；不要以累计 dt 或每个标记一个定时器代替媒体位置。\n3. 跳播过程中先进入 seeking 状态并收口，按目标平台适配层确认位置变化后再采样；不要把 setter 返回当作扬声器已经跳到目标。源码没有提供一个跨所有后端的同步完成保证。\n4. 换句、停止、节点回收时立即清除旧播放代号与嘴形。异步加载回来先比代号，避免上一句覆盖下一句；结束事件和每帧状态检查共同保证复位。\n5. 录制普通播放、暂停恢复、前后跳播、切后台及连续换句。记录实际媒体位置与呈现 ID，先验证链路，再评估自然度。\n\nWeb/H5 和小游戏要分别验收后台恢复及播放器精度；移动原生、PC/主机沿同样合同接各自音频系统。播放位置也不等于扬声器此刻已经发出的声音：输出缓冲、显示和蓝牙设备可能引入偏差。只有录屏/录音对齐证据支持时，才增加有版本记录的补偿；不要用一个全局偏移掩盖暂停和跳播逻辑错误。"
+    },
+    {
+      "heading": "质量、采用条件与成本：静态资产也要做端到端验收",
+      "body": "| 检查面 | 应保留的证据 |\n| --- | --- |\n| 资产匹配 | 音频哈希、轨道版本、实际时长、缺失/重复标记及映射覆盖 |\n| 时间正确性 | 标记边界前后、暂停、跳播、换句的媒体位置与显示 ID |\n| 视觉与听感 | 人工标注闭唇/开口等锚点，记录可见变化与听到声音的偏差；按设备看分布 |\n| 运行负载 | 同屏说话人数、主线程耗时分布、音频与嘴形资源内存、低帧率时遗漏的短嘴形 |\n| 制作投入 | 每句最终批准内容的生成等待、实际用量、人工校正与返工时间 |\n\nAI 在制作侧云端生成；游戏运行时只播放缓存音频并查表，没有逐帧模型调用和逐次推理账单，仍要承担下载、解码、纹理切换与内存开销。缓存键覆盖对白/SSML、voice、locale、语速、输出格式及生成版本，并绑定最终音频哈希。生成并发与重试设上限，失败保留旧批准资产；运行时缺资源则字幕配中性表情。本期未调用服务，不给出价格、提效比例或性能收益。\n\n若日后改成玩家实时对话，云端生成、排队、网络和首段可播时间都进入端到端延迟；同屏并发、超时、预算与断网回退须另外设计。先缓存完整短句再播放是一种实验方案，不声称本文已实现流式口型同步。\n\n[Microsoft Azure 产品条款的 TTS 段](https://www.microsoft.com/licensing/terms/en-US/product/MicrosoftAzure/all) 当前明确：付费层客户可将预置神经声音生成的音频用于商业用途，同时须拥有提交内容所需权利。不能把这条许可自动外推到免费层或自定义声音；正式采用应对应实际套餐、声音类型及适用协议。本文不使用第三方音频或人物嘴形，练习不要求购买服务。"
+    },
+    {
+      "heading": "25 分钟练习：交一段不会跟丢位置的嘴形轨道",
+      "body": "1. 4 分钟：画出本文 0–1.2 秒的标记区间，手算 0.249、0.250、0.750、1.200 秒该取哪个 ID。写清暂停时收口还是冻结。\n2. 6 分钟：运行代码并保存八行输出。将观察点改成先 0.8、后 0.15 秒，检查倒退能否正确选取；故意把 ticks / 1e7 改成 / 1e4，观察导入与单位检查。\n3. 5 分钟：用下方提示词审阅一条获准轨道；没有模型服务就人工完成。准备三个自有嘴形占位图即可，不必先生成音频。\n4. 7 分钟：有 Cocos 测试工程就接一段自有录音与手工轨道，试暂停、跳回和换句；没有工程就交状态与时间表，明确设备验证未完成。不要拿手工轨道证明神经合成质量。\n5. 3 分钟：交运行输出、一个错误时钟反例、资产绑定字段和待测的音画偏差。通过标准是能复现与解释，不是嘴巴会动。\n\n```text\n审阅一条游戏对白的口型交付记录：\n输入包含音频哈希、时长、locale、voice、原始时间单位、\n事件起点与 ID、嘴形映射、暂停/跳播策略、实际观察日志。\n先检查单位与边界，再区分轨道问题、错误时钟、旧句结果污染。\n每个结论引用具体字段；缺少音频或设备测量时标为未知。\n不要按文字长度猜口型时刻，不把服务回调到达时间当播放位置。\n输出：可复现反例、最小修正、回归步骤及仍未验证的内容。\n```\n\n四项正式来源于 2026-12-08（Asia/Shanghai）联网检索并打开。本文是长期实用方法与原创时间轴实验；Azure Speech 为公开工具案例，代码并非其 SDK 实现，也未复现前沿研究。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "Azure Speech：Get facial position with viseme（2026-02-25 更新；2026-12-08 核验）",
+      "url": "https://learn.microsoft.com/en-us/azure/ai-services/speech-service/how-to-speech-synthesis-viseme"
+    },
+    {
+      "title": "Azure Speech：Language and voice support — Visemes（2026-12-08 滚动文档快照）",
+      "url": "https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support?tabs=tts#visemes"
+    },
+    {
+      "title": "Cocos Engine v3.8.8：AudioSource 原作者源码（2026-12-08 核验）",
+      "url": "https://raw.githubusercontent.com/cocos/cocos-engine/v3.8.8/cocos/audio/audio-source.ts"
+    },
+    {
+      "title": "Microsoft Azure Product Terms：TTS 输出使用条件（2026-12-08 核验）",
+      "url": "https://www.microsoft.com/licensing/terms/en-US/product/MicrosoftAzure/all"
+    }
+  ]
+}
