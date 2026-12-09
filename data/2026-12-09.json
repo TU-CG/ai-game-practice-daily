@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-09",
+  "title": "让 AI 提出玩法原型：高分之外，还要保留不同方向",
+  "summary": "AI 给出一批过河玩法，总分最高的四份却可能有三份只是在改点按时机。用可运行的分类档案实验保留不同设计方向，再分开完成度、覆盖率与实际好玩；附 QDAIF / pyribs 公开案例、提示词、Cocos/Web 接入和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法 · 原创筛选实验；QDAIF 为研究案例",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5、小游戏与移动游戏；PC/主机可迁移制作侧原型筛选流程",
+  "tags": [
+    "design",
+    "content",
+    "development"
+  ],
+  "sections": [
+    {
+      "heading": "场景：四个名额，为什么留下了三种点按",
+      "body": "团队为一款过河小游戏寻找下一周的原型方向：只有单人、单场景和自有几何占位素材，希望从 AI 提案中挑四个试做。候选里有点按修桥、蓄力架桥、节拍修桥、预排木板顺序和冒险抢渡。若直接取完成度最高的四份，前三份可能都在考验操作时机，资源规划和失败取舍还没得到试做机会。\n\n此时目标是**得到一组值得比较的原型，而不只是几份分别排名靠前的文档**。可以先定义设计方向，再让每个方向保留一份合格候选；同一方向出现更好的方案时才替换。\n\n这里的 AI 是制作期语言模型：起草机制、改写候选、解释设计证据。分类档案是确定性筛选，完整 MAP-Elites 属于质量多样性搜索，不等于强化学习，也不要求训练新模型。运行中的机关仍可用状态机实现，NPC 可用行为树，规则与程序化生成负责落地。本文候选、评分、代码与提示词均为原创教学示例，未调用外部模型批量生成或开展玩家试玩。"
+    },
+    {
+      "heading": "公开案例：QDAIF 把“生成”和“评价差异”连成循环",
+      "body": "[QDAIF 原作者项目页](https://qdaif.github.io/) 对应 ICLR 2024 研究：语言模型既生成文本变体，也评价质量与多样性属性，进化搜索维护候选集合。研究主要面向创意文本；本文借用组织候选的思路，不把其结果外推成游戏更好玩，也没有复现论文。\n\n[pyribs 0.12.2 的 QDAIF 教程](https://docs.pyribs.org/en/stable/tutorials/qdaif.html) 给出故事生成实例，使用 LangChain 与 Ollama 调用本地模型，把故事质量和故事属性分别交给评价流程。教程展示的是 QDAIF 的一种变体；本期只阅读，不安装其模型或依赖。这是既有研究与工具案例，不是今日新品新闻。\n\n[同版本 GridArchive 文档](https://docs.pyribs.org/en/stable/api/ribs.archives.GridArchive.html) 说明网格按描述维度划分区域，每格保留该区域内目标值更好的候选。本文简化为两个离散维度、四个格子，并使用固定 ID 处理同分；代码只实现一批候选的入档与筛选，不是 pyribs API、连续分箱实现或完整的迭代搜索。"
+    },
+    {
+      "heading": "先定标尺：是否合格、属于哪类、完成度多高",
+      "body": "为本轮过河原型预先定义两个维度。mode 分 timing（关键取舍来自操作时机）与 planning（关键取舍来自资源/顺序规划）；pressure 分 calm（出错能无损重试）与 risk（本局会损失已投入资源）。混合玩法先标待定、人工拆解，不能只看标题强行归类。\n\nscore 是原型说明的完成度，范围 0–10，可用规则清楚程度 4 分、当前资源下可实现性 3 分、验收可写性 3 分组成。它不是乐趣分或商业成功率。valid 表示通过本轮硬条件检查；缺失判断应退回审阅，不能默认为 true。下面数值和检查结果都是手工设定，用于演示算法，没有真实评审或可玩性测量。\n\n| ID | 方案简述 | mode / pressure | score | 硬条件 |\n| --- | --- | --- | --- | --- |\n| A | 合适时机点按修桥，失败无损重试 | timing / calm | 9.0 | 通过 |\n| B | 蓄力释放决定桥长，失败无损重试 | timing / calm | 8.8 | 通过 |\n| C | 按节拍铺桥，失败无损重试 | timing / calm | 8.6 | 通过 |\n| D | 出发前排木板顺序，可无损重排 | planning / calm | 8.2 | 通过 |\n| E | 抢潮汐窗口渡桥，失误损失本局材料 | timing / risk | 7.8 | 通过 |\n| F | 分配木料并决定何时撤退 | planning / risk | 7.2 | 通过 |\n| G | 无限木料搭桥 | planning / risk | 10.0 | 不满足有限资源要求 |\n| H | 只有资源冒险概念，规则未写全 | planning / risk | 4.0 | 通过，但低于完成度门槛 |\n\n两种筛选都先要求 valid=true 且 score≥6。高分不能补偿硬条件不合格，空格也不能用未合格方案填满。四格只是本次定义的设计空间，不代表所有玩法；落在同格不说明完全相同，跨格也不自动说明体验差异有价值。"
+    },
+    {
+      "heading": "制作流程：先填设计空间，再定向改写",
+      "body": "1. 固定任务、四个格子的含义、硬条件与评分表，并各给一个正反例。让策划先确认哪些方向值得比较，而不是看到候选后临时改分类。\n2. 让 AI 起草第一批规则卡，字段含输入、状态、资源、失败、恢复、胜利条件与最小验收。保留原文和版本；生成器自报的分类与分数只作建议。\n3. 由规则检查和人工审阅给出 valid、描述维度和完成度。文本说“有策略性”不是证据；指出玩家在哪一步真的要做资源取舍。争议项单独排队，不进入档案。\n4. 对每格留下当前最好的合格方案。下一轮可以要求补空格，或改进某一格的代表；从已有代表出发时，保留父候选 ID、改动理由和新验收记录。\n5. 设定生成轮数、调用量和人工审阅上限。每轮重新审查候选，不继承父方案的通过状态；完成后冻结几份独立原型，交给实际试玩。\n\n可复制给已有助手的提示词如下；不需要模型服务时，人工按同样字段填写：\n\n```text\n为单人过河小游戏提出一个 planning / risk 原型。\n约束：有限木料、一个场景、只用现有几何占位物；不得加入付费、联网或新美术需求。\n关键选择必须改变资源分配或撤退计划；失败会损失本局已投入木料。\n输出：规则卡、一次具体玩家决策、失败与恢复、最小验收步骤。\n若参考已有候选，列出父 ID 与改变的规则；不要仅改主题名或数值。\n引用规则卡说明两个分类为何成立；无法满足时说明缺口。\n不要自行宣称通过试玩或给出留存提升。valid 与最终 score 留给审核。\n```\n\n这一循环是可尝试的制作方案。若把生成、评审和重试全部自动连接，才需要进一步审查模型评价偏差、重复候选和成本；本期没有实施无人值守搜索。"
+    },
+    {
+      "heading": "可运行实验：同一批候选，同样四个名额",
+      "body": "保存为 design-archive.mjs，执行 node design-archive.mjs，无额外依赖。top 取合格集合的总分前四；grid 每格最多取一份，最多四份。先按分数降序、ID 升序排列，再保留各格首次出现的候选；不会修改输入。代码中的数据只保留筛选字段，正式制作还要关联原始规则卡及审核证据。\n\n```javascript\n/**\n * @file Keep high-scoring prototype candidates in distinct design cells.\n * @author liliwei\n * @date 2026-12-09\n * @LastEditors liliwei\n * @LastEditTime 2026-12-09\n */\n/**\n * @param {Array<{id:string,mode:string,pressure:string,score:number,valid:boolean}>} rows Reviewed candidates.\n * @param {number} floor Inclusive readiness threshold, from 0 to 10.\n * @returns {{top:object[],grid:object[]}} Independent candidate snapshots.\n */\nexport function selectIdeas(rows, floor = 6) {\n  if (!Array.isArray(rows) || !Number.isFinite(floor) || floor < 0 || floor > 10) {\n    throw Error('Invalid selection input');\n  }\n  const ids = new Set();\n  const eligible = [];\n  for (const row of rows) {\n    if (!row || typeof row.id !== 'string' || !/^[A-Z][A-Z0-9_]{0,31}$/.test(row.id) ||\n        ids.has(row.id) || !['timing', 'planning'].includes(row.mode) ||\n        !['calm', 'risk'].includes(row.pressure) ||\n        !Number.isFinite(row.score) || row.score < 0 || row.score > 10 ||\n        typeof row.valid !== 'boolean') throw Error('Invalid candidate');\n    ids.add(row.id);\n    if (row.valid && row.score >= floor) eligible.push({ ...row });\n  }\n  // A fixed ID tie-break avoids letting input order decide equal scores.\n  eligible.sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1));\n  const cells = new Map();\n  for (const row of eligible) {\n    const key = row.mode + '/' + row.pressure;\n    if (!cells.has(key)) cells.set(key, { ...row });\n  }\n  return { top: eligible.slice(0, 4), grid: [...cells.values()] };\n}\n\n/** @param {object[]} rows Selected, validated candidates. @returns {object} Fixed-grid descriptive metrics. */\nfunction describe(rows) {\n  const best = new Map();\n  for (const r of rows) {\n    const key = r.mode + '/' + r.pressure;\n    best.set(key, Math.max(best.get(key) ?? 0, r.score));\n  }\n  return { ids: rows.map(r => r.id), coverage: best.size / 4,\n    mean: rows.length ? rows.reduce((s, r) => s + r.score, 0) / rows.length : null,\n    cellScore: [...best.values()].reduce((s, x) => s + x, 0) };\n}\n\nconst rows = [\n  ['A', 'timing', 'calm', 9, true],\n  ['B', 'timing', 'calm', 8.8, true],\n  ['C', 'timing', 'calm', 8.6, true],\n  ['D', 'planning', 'calm', 8.2, true],\n  ['E', 'timing', 'risk', 7.8, true],\n  ['F', 'planning', 'risk', 7.2, true],\n  ['G', 'planning', 'risk', 10, false],\n  ['H', 'planning', 'risk', 4, true],\n].map(([id, mode, pressure, score, valid]) => ({ id, mode, pressure, score, valid }));\nconst result = selectIdeas(rows);\nfor (const method of ['top', 'grid']) {\n  console.log(JSON.stringify({ method, ...describe(result[method]) }));\n}\n```\n\n未知类别、非布尔审批、越界分数、重复 ID 都直接报错，避免静默挤进错误类别。空档案的 mean 为 null，不能写成质量为零；cellScore 对每个已占用格只计一次最好分数，不能把同格的重复候选叠加进去。"
+    },
+    {
+      "heading": "本次实跑：覆盖更广，平均分也可能更低",
+      "body": "正文代码在 Node.js v26.14.0 实际执行；下表对浮点输出作两位小数显示。\n\n| 筛选 | 保留 ID | 数量 | 四格覆盖率 | 平均完成度 | 各格最好分之和 |\n| --- | --- | --- | --- | --- | --- |\n| 总分前四 | A、B、C、D | 4 | 50% | 8.65 | 17.20 |\n| 分类档案 | A、D、E、F | 4 | 100% | 8.05 | 32.20 |\n\n分类档案让 E、F 获得试做名额，代价是放弃两个更高分但同类的候选。它没有提高这四份说明的平均完成度，更没有证明乐趣提升。cellScore 只适合在同一网格、评分尺度和门槛下比较；换维度、拆细格子或调整评分，数字就不能直接对比。\n\n另加同属 planning/risk、完成度为 8 的 I 后，档案用 I 替换 F，其余三格代表不变。对八条输入的全部 40,320 种排列，初始两组 ID 均一致；23 项非法输入检查通过，并核对了同分、门槛等号、空集合、不合格高分、替换及输入不变。它们只验证筛选合同，不验证模型能力。\n\n真实试做应另外记录：规则审核合格率、四格覆盖、人工认为重复的候选数、试玩能否完成主要循环，以及每个最终采用方案的生成与审核成本。多样性标签需与试玩感受交叉核对；如果 A、E 只因“扣不扣材料”跨格，却没有改变玩家决策，就该修正描述维度并重评全部候选。"
+    },
+    {
+      "heading": "接入 Cocos / Web：把档案留在制作侧",
+      "body": "[Cocos Creator 3.8 LTS JSON 文档](https://docs.cocos.com/creator/3.8/manual/zh/asset/json.html) 支持将 JSON 导入为 JsonAsset，并通过 json 读取。可将已批准原型保存为带 schemaVersion、candidateId、rulesVersion 的配置，在测试场景选择一个候选加载；规则、输入和反馈分别由现有组件执行。\n\n不要把四个代表直接混成一个关卡。先给每个原型同样的占位素材、操作说明和试做预算，记录实际选择、失败恢复及完成情况。生成 JSON 后仍需字段、范围和资源引用检查；候选文字不能直接成为可执行脚本。小游戏/Web 重点核对触摸与重试流程；移动、PC/主机保留相同规则卡，再按输入设备改原型呈现。本期未运行 Cocos 或真机。\n\n本方案的模型放在开发机或制作侧云服务，游戏端只消费冻结配置，没有运行时大模型请求、网络等待或逐次推理费用。制作侧仍需记录单次等待、总调用量、人工复核时间；本地模型要测显存与吞吐，云模型按实际计费用量核算，不凭本文估计价格或节省比例。限制并发与重试，失败保留旧批准档案。\n\n缓存键包含任务、父候选内容、模型标识、提示词、采样设置及规则版本；复用生成文本不等于复用旧审核结果。模型或规则变化时重新审核。若改成玩家实时触发生成，则需要另外设计服务端队列、超时、费用上限和端到端延迟测量，并以预制玩法降级；不能直接把本制作脚本搬进每帧更新。本练习不下载第三方素材或模型，正式采用工具与生成内容时再对应实际许可审查。"
+    },
+    {
+      "heading": "25 分钟练习：交四个代表，也交一个漏掉的差异",
+      "body": "1. 4 分钟：选择自己的一个原型任务，写两个描述维度与硬条件。没有工程就沿用过河玩法；解释为什么某个维度会改变玩家决策。\n2. 6 分钟：运行代码，保存两行结果，手算 17.2 和 32.2。把 F 改为不合格，确认档案宁可留下空格；再加入 I，观察只替换同格代表。\n3. 5 分钟：用上面的提示词提出一张规则卡，或人工填写并注明。引用具体规则给出分类，不允许用“更创新”“更有趣”代替证据。\n4. 7 分钟：在 Cocos 测试场景用占位物试做一个最小循环；若时间不足，就画出输入—状态—反馈—恢复的四步流程，明确未做引擎验证。另找一对同格但体验可能不同的候选。\n5. 3 分钟：交原始候选表、冻结分类、实际输出与待试玩项。写清今天证明的是“按约定保留不同方向”，不是“AI 已找到最好玩的玩法”。\n\n四项正式来源于 2026-12-09（Asia/Shanghai）联网检索并打开；pyribs 页面当次显示 stable 0.12.2，Cocos 文档为 3.8 LTS。正文方法与实验为原创迁移，QDAIF 为 ICLR 2024 公开研究；未报告未经执行的模型结果或生产收益。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "QDAIF 原作者项目页：Quality-Diversity through AI Feedback（ICLR 2024；2026-12-09 核验）",
+      "url": "https://qdaif.github.io/"
+    },
+    {
+      "title": "pyribs 0.12.2：QDAIF 故事生成教程（2026-12-09 stable 文档快照）",
+      "url": "https://docs.pyribs.org/en/stable/tutorials/qdaif.html"
+    },
+    {
+      "title": "pyribs 0.12.2：GridArchive（2026-12-09 stable 文档快照）",
+      "url": "https://docs.pyribs.org/en/stable/api/ribs.archives.GridArchive.html"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS：JSON 资源与 JsonAsset（2026-12-09 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/zh/asset/json.html"
+    }
+  ]
+}
