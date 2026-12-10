@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-10",
+  "tags": [
+    "gameplay",
+    "development",
+    "testing"
+  ],
+  "title": "AI 总想放冷却中的技能：先屏蔽非法动作，再抽样",
+  "summary": "策略偏爱大招，大招却还在冷却；把失败选择改成待机，可能让 NPC 长时间发呆。用可运行的概率实验，分清合法动作掩码、事后回退和执行复核；附 MaskablePPO 公开案例、Cocos/Web 接入与 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法 · 原创概率实验",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5 与小游戏；移动、PC/主机可迁移规则合同；神经策略部署需另测",
+  "sections": [
+    {
+      "heading": "场景：明明能普攻，伙伴却站着不动",
+      "body": "俯视角战斗游戏里的伙伴有三种选择：待机、普攻、大招。一个学习策略为它们给出分数，但大招仍在冷却。执行器发现大招不合法，就改成待机；日志里已经没有“非法技能执行”，伙伴却仍经常发呆。\n\n**阻止非法动作执行，与在合法动作里正确选择，是两件事。** 如果策略原本大部分概率都给了大招，事后统一改成待机，就把那部分概率全送给了待机。执行层守住规则了，行为分布却变了。\n\n本期 AI 指监督学习或强化学习得到的动作策略；掩码是游戏规则算出的合法性约束，本身不是学习模型。状态机处理冷却、硬直与死亡，行为树可以承接移动和施法，搜索也能在合法动作集合内规划。这里不需要生成式模型猜规则；文末提示词只用于辅助审阅。\n\n场景、分数、代码均为原创教学示例。实际运行的是概率计算与确定性采样探针，没有训练模型、调用推理服务或验证某款商业游戏效果。"
+    },
+    {
+      "heading": "先定规则：不能做，与不值得做，分开表达",
+      "body": "固定动作顺序为 0=wait、1=hit、2=burst；模型输出、掩码、日志与执行器都使用同一张动作表。本例角色存活且能决策，目标在普攻范围内，因此 wait 与 hit 合法，burst 因冷却不合法：mask=[true,true,false]。\n\n正式规则应从同一份权威状态生成，例如大招需要角色可行动、目标有效、能量足够且冷却结束。攻击伤害低、容易被反击，是策略选择的代价；除非产品规则禁止，否则不该偷偷屏蔽。不能拿“我觉得这样更聪明”修改合法集合。\n\n每次决策遵循同一合同：\n\n1. 复制状态快照，记录实体代号、逻辑步、规则与动作表版本；从这份状态得到观测和掩码。\n2. 策略给出每个动作的有限分数，先检查长度、数值与动作顺序，再只在合法项间计算概率。\n3. 按约定抽样或取合法项最大值；两者是不同策略模式，训练、验收和部署要保持约定。\n4. 执行前用当前权威状态再次检查。目标消失、能量被别的动作消耗，就拒绝旧建议并进入有界重决策或既有规则回退。\n\n死亡、过场或锁定阶段可以没有可决策动作，此时返回“无决定”，交回状态机，不把全 false 改成全 true。若设计了等待动作，也必须确认当前阶段允许等待；“什么都不做”并不在所有任务里安全。"
+    },
+    {
+      "heading": "公开案例：MaskablePPO 把掩码接进学习与预测",
+      "body": "[SB3-Contrib 2.5.0 的 MaskablePPO 文档](https://sb3-contrib.readthedocs.io/en/v2.5.0/modules/ppo_mask.html) 展示 action_masks：True 表示合法，预测时显式传入；评估应使用配套的 MaskableEvalCallback 与 evaluate_policy。该版本支持离散动作，不支持 Box 连续动作和循环策略。这里固定引用 2.5.0，未安装，也不称它为当前最新版。\n\n[Gymnasium 的 Taxi 教程](https://gymnasium.farama.org/tutorials/training_agents/action_masking_taxi/) 当前标注兼容 1.4.0：环境在 reset/step 的 info 中提供掩码，Q 学习的探索、选最优动作及下一状态价值计算都要考虑合法集合。启发是训练与验收一起检查掩码，不能只在客户端末尾加过滤。\n\n[Huang 与 Ontañón 的研究](https://arxiv.org/abs/2006.14171) 分析策略梯度里的非法动作屏蔽，也研究训练后移除掩码的影响。本次核验 arXiv v3（2022-05-31）摘要与版本记录，未复现论文。这些都是既有工具与长期方法，非今日新闻。\n\n下面只演示推理时的概率处理，不实现 PPO 的损失、梯度或训练数据管线。若策略采用掩码训练，部署仍要提供同样语义的掩码；新增屏蔽规则也要重新评估，不能据此承诺原策略表现不变。"
+    },
+    {
+      "heading": "可运行实验：概率置零，与分数置零，不是一回事",
+      "body": "用手写概率 [0.1,0.2,0.7] 的自然对数作为 logits。softmax 会把分数指数化再归一化；所以把非法项的 logit 改成 0，得到的权重是 exp(0)=1，并非零。\n\n正确做法是在合法集合内归一化：wait=0.1/(0.1+0.2)=1/3，hit=2/3，burst=0。保留了合法两项之间 1:2 的比例。代码先减去合法项最大分数以改善数值稳定性，再让非法项权重明确为零；不能把原概率乘掩码后直接拿来抽样，剩下的总和必须重新归一化。\n\n保存为 action-mask.mjs，运行 node action-mask.mjs，无额外依赖。本例只处理小型离散动作数组；draw 的 p 必须来自 probabilities，不是任意外部概率数据的通用校验器。\n\n```js\n/**\n * @file Demonstrate legal-action sampling with fixed teaching logits.\n * @author liliwei\n * @date 2026-12-10\n * @LastEditors liliwei\n * @LastEditTime 2026-12-10\n */\n/** @param {number[]} logits Finite scores. @param {boolean[]} mask Legal flags.\n * @returns {number[]|null} Conditional probabilities, or no decision. */\nexport function probabilities(logits, mask) {\n  if (!Array.isArray(logits) || !Array.isArray(mask) ||\n      !logits.length || logits.length !== mask.length) {\n    throw new TypeError('Invalid shape');\n  }\n  for (let i = 0; i < logits.length; i++) {\n    if (!Number.isFinite(logits[i]) || typeof mask[i] !== 'boolean') {\n      throw new TypeError('Invalid score or mask');\n    }\n  }\n  const legal = logits.filter((_, i) => mask[i]);\n  if (!legal.length) return null;\n  const max = Math.max(...legal);\n  const weights = logits.map((x, i) => mask[i] ? Math.exp(x - max) : 0);\n  const total = weights.reduce((a, b) => a + b, 0);\n  return weights.map(x => x / total);\n}\n/** @param {number[]|null} p Probabilities from probabilities().\n * @param {number} u Draw in [0,1). @returns {number|null} Action index. */\nexport function draw(p, u) {\n  if (!Number.isFinite(u) || u < 0 || u >= 1) {\n    throw new RangeError('Invalid draw');\n  }\n  if (p === null) return null;\n  let cumulative = 0, last = null;\n  for (let i = 0; i < p.length; i++) {\n    if (p[i] <= 0) continue;\n    last = i;\n    cumulative += p[i];\n    if (u < cumulative) return i;\n  }\n  return last; // Rounding residue: use the last positive entry only.\n}\n\nconst logits = [0.1, 0.2, 0.7].map(Math.log);\nconst mask = [true, true, false]; // wait, hit, burst (on cooldown)\nconst raw = probabilities(logits, [true, true, true]);\nconst masked = probabilities(logits, mask);\nconst zeroed = probabilities(logits.map((x, i) => mask[i] ? x : 0),\n  [true, true, true]);\nfor (const mode of ['raw', 'fallback', 'masked', 'zeroed']) {\n  const p = mode === 'masked' ? masked : mode === 'zeroed' ? zeroed : raw;\n  const counts = [0, 0, 0];\n  for (let k = 0; k < 300; k++) {\n    const action = draw(p, (k + 0.5) / 300);\n    counts[mode === 'fallback' && !mask[action] ? 0 : action]++;\n  }\n  console.log(JSON.stringify({ mode, counts }));\n}\nconsole.log(JSON.stringify({ masked, allBlocked: probabilities(logits,\n  [false, false, false]) }));\n```\n\nraw 是不屏蔽；fallback 将抽到的非法动作改成 wait；masked 先屏蔽再抽；zeroed 故意把非法 logit 改成零。300 个 u 是均匀网格的中点，没有使用随机生成器，也没有推进游戏状态：每次都在同一份冻结快照上探查分布。"
+    },
+    {
+      "heading": "本次实跑：零违规执行，也可能隐藏大量无效选择",
+      "body": "正文代码在 Node.js v26.14.0 实际执行，计数如下：\n\n| 方式 | wait | hit | burst | 解释 |\n| --- | --- | --- | --- | --- |\n| raw | 30 | 60 | 210 | 210 次选了冷却中的大招 |\n| fallback | 240 | 60 | 0 | 210 次非法提议被改成待机 |\n| masked | 100 | 200 | 0 | 只在合法两项间按 1:2 分配 |\n| zeroed | 23 | 46 | 231 | logit 为零仍有非零概率 |\n\nfallback 的执行分布为 [0.8,0.2,0]，不是 masked 的 [1/3,2/3,0]。这不说明 200 次普攻一定更好玩，只说明两种实现不是同一策略。某些游戏可以有意选择失败后待机，但应把它写进环境与训练合同，而不是误以为与屏蔽等价。\n\nzeroed 的概率约为 [1/13,2/13,10/13]；表里的 23/46/231 是有限网格计数，不是这三个概率的精确整数表达。全 false 返回 null，不产生动作。\n\n另对 27 组三项正权重和全部 8 种掩码共 216 组检查，与直接用原始权重计算的比例核对；非空集合的 18,900 个采样点与独立权重区间一致。16 项非法输入检查通过，另检查单一合法项、区间边界、分数整体平移及输入不变。这里只证明采样合同，不证明掩码来源正确、模型战斗能力或生产延迟。"
+    },
+    {
+      "heading": "接入 Cocos / Web：规则先更新，策略再决定，执行仍复核",
+      "body": "首版建议在测试场景接一个冻结的小策略或本文分数表，先旁路记录，不立即接管正式玩家对局。把 canExecute(state, actionId) 放在纯规则层：掩码逐项调用它，执行入口也调用同一规则，避免 UI 按钮亮着、AI 和结算却各用一套条件。还要用人工批准的边界表检验这份共享规则，防止两边一起错。\n\n1. 在战斗逻辑步结算资源和冷却后生成快照。低频决策只请求一次策略；施法动画与持续移动由状态机/行为树完成，不在每个渲染帧重新抽一个技能。\n2. 日志分开记 proposedAction、executedAction、mask、拒绝原因及状态编号；测试环境里保留原始分数。掩码必须基于 NPC 获准知道的信息，不能借“是否合法”泄露隐藏敌人位置。\n3. 异步结果回来核对实体生成代号、请求编号、规则版本与时效。对象回收、切场景或过期就丢弃；执行前再验当前状态，不能只相信发请求时的 mask。\n4. 首版不跨快照复用分数或已抽动作。重试也不在同一帧无限循环；达到预算后交给已批准的当前合法规则，或暂不决策并记录原因。\n\n[Cocos Creator 3.8 LTS Scheduler 文档](https://docs.cocos.com/creator/3.8/manual/en/scripting/scheduler.html) 提供 schedule、scheduleOnce 与 unschedule，间隔单位为秒。可用来安排决策与取消回调，但冷却是否结束应读取玩法的逻辑时间/状态，不能把一次定时回调当作跨暂停、切后台都准确的规则证明。\n\nWeb/H5 与小游戏先沿用项目已有执行入口，再分别测试宿主推理能力和后台恢复；移动端补低端设备。PC/主机可迁移动作表、快照与验收合同，推理后端按平台另配。本期未运行 Cocos 或任何目标设备。"
+    },
+    {
+      "heading": "运行预算与验收：合法率只是其中一项",
+      "body": "若正式使用小型神经策略，优先评估端侧低频推理：没有逐次云 API 费，但有模型下载、初始化、内存、计算与耗电。记录从快照到采用动作的 P50/P95、主线程耗时，以及同屏 NPC 峰值下的排队长度；每帧决策总量、在途请求和重试都设上限，限值由实测与玩法决定。\n\n缓存模型会话与权重，键包含模型哈希和动作/观测版本。结果缓存若以后引入，须覆盖所有影响决策的状态和合法性条件；不能只用“技能名”缓存。状态变化后重新取掩码；抽样本身每次使用新随机数，回放则保存随机状态或抽样值。\n\n若放云端，额外测网络、排队、超时、断连；服务端按实际算力或供应商请求用量计费，设置每局预算与并发上限。超时采用当前合法的本地规则并拒绝迟到结果，不能等待云端决定角色能否受击。本文没有模型调用或账单，不给毫秒、价格和性能提升承诺。\n\n| 检查面 | 必须分开保存的证据 |\n| --- | --- |\n| 合法性规则 | 冷却恰好归零、能量恰好够、目标消失、死亡与全 false；假允许和假禁止 |\n| 决策分布 | 屏蔽前非法概率质量、屏蔽后非法选择、待机占比及实际拒绝原因 |\n| 游戏效果 | 固定规则与独立对局下的任务成功、战斗时长、风格可读性；与规则基线比较 |\n| 时效与成本 | 过期/降级比例、端到端延迟、峰值负载、每个有效决策的实际成本 |\n\n零非法动作也可能因为把所有动作都禁了。合法动作更不等于安全或最优动作。动作若还包含目标、位置等参数，分别屏蔽各字段未必满足联合条件；本例三个完整动作不能直接覆盖“技能×目标”的组合空间。这里没有第三方素材或权重交付，正式采用训练代码、权重与服务时再按所选版本核对许可。"
+    },
+    {
+      "heading": "25 分钟练习：交一个分布反例，再交一个过期状态反例",
+      "body": "1. 4 分钟：写三种动作及合法条件，确认 wait 在哪个阶段允许。手算 fallback 的 0.8 与 masked 的 1/3，说明差异来自哪里。\n2. 6 分钟：运行代码，保存四行计数。把 mask 改成只有 hit 合法，再改成全 false，核对单一选择与 null；不要把 null 当成下标 0。\n3. 5 分钟：用下方提示词让已有助手起草规则边界表，或人工填写。掩码预期由项目规则批准，不由模型自行认定。\n4. 7 分钟：已有 Cocos 工程就模拟“发请求后目标消失”，确认执行入口拒绝旧建议。没有工程则画出快照、回包与执行三步状态表，标注尚未引擎验证。\n5. 3 分钟：交运行输出、规则边界、一个过期反例与降级路径；把真实模型质量和设备开销列为下一步待测。\n\n```text\n请审阅一个三动作 NPC：wait、hit、burst，顺序固定。\n已批准规则：角色可行动时允许 wait；hit 需有效且在范围内的目标；\nburst 还需能量 >= 20、剩余冷却 <= 0。死亡时不提交动作。\n请列出冷却边界、能量边界、目标消失和全不可行动的测试表，\n每条写输入、预期合法集合、规则依据。\n再给出“快照合法、执行时非法”的一例及拒绝原因。\n不要把低收益动作当非法，不修改动作顺序，不声称已经跑过测试。\n```\n\n提示词是原创审阅模板，本次没有另调外部模型。四项正式来源于 2026-12-10（Asia/Shanghai）联网检索并打开；可直接迁移的是规则、采样与复核流程，训练新策略和运行时部署仍需各自验收。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "SB3-Contrib 2.5.0 — MaskablePPO：掩码、预测与评估（2026-12-10 核验）",
+      "url": "https://sb3-contrib.readthedocs.io/en/v2.5.0/modules/ppo_mask.html"
+    },
+    {
+      "title": "Gymnasium — Action Masking in Taxi（页面标注兼容 1.4.0；2026-12-10 核验）",
+      "url": "https://gymnasium.farama.org/tutorials/training_agents/action_masking_taxi/"
+    },
+    {
+      "title": "Huang & Ontañón — A Closer Look at Invalid Action Masking（arXiv v3，2022-05-31；核验摘要）",
+      "url": "https://arxiv.org/abs/2006.14171"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS — Scheduler（2026-12-10 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/en/scripting/scheduler.html"
+    }
+  ]
+}

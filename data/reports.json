@@ -58,6 +58,17 @@
   ],
   "reports": [
     {
+      "date": "2026-12-10",
+      "file": "2026-12-10.json",
+      "tags": [
+        "gameplay",
+        "development",
+        "testing"
+      ],
+      "title": "AI 总想放冷却中的技能：先屏蔽非法动作，再抽样",
+      "summary": "策略偏爱大招，大招却还在冷却；把失败选择改成待机，可能让 NPC 长时间发呆。用可运行的概率实验，分清合法动作掩码、事后回退和执行复核；附 MaskablePPO 公开案例、Cocos/Web 接入与 25 分钟练习。"
+    },
+    {
       "date": "2026-12-09",
       "file": "2026-12-09.json",
       "tags": [
