@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-11",
+  "title": "游戏更新了，AI 还答旧规则：拦住缓存里的迟到回答",
+  "summary": "活动说明已更新，AI 帮助入口却又回答旧上限，可能是旧请求在清缓存后迟到回写。用可运行的发布代次实验守住回答时效，分清答案缓存与模型提示词缓存；附公开工具案例、Cocos/Web 接入和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法 · 原创时序实验",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5 与小游戏；移动端、PC/主机可迁移服务端合同；Node.js v26.14.0 实跑",
+  "tags": [
+    "operations",
+    "development",
+    "testing"
+  ],
+  "sections": [
+    {
+      "heading": "场景：清掉缓存之后，旧活动规则又回来了",
+      "body": "一款活动小游戏有“每天能领几张门票”的帮助入口。旧规则是 3 张，新规则是 5 张。运营发布新说明并清空回答缓存；新版请求已经回答 5 张，稍后一个更新前发出的旧请求才完成，又把 3 张写回同一个缓存键。之后的玩家继续命中旧答案。\n\n**清缓存只删掉已存内容，不能自动撤销还在路上的计算。** 即使检索时选对了旧请求对应的文档，回答到达时也可能已经不再适用。本期聚焦这段时间差，不重复讲语义检索如何排序。\n\n这里的 AI 是云端语言模型：把获准检索到的活动说明改写成易读回答。RAG 是检索增强生成，搜索系统提供证据，模型组织语言；缓存与发布代次是确定性工程控制，不是强化学习。帮助面板仍用状态机管理加载、回答和降级，不让模型修改门票数量、发奖或结算。\n\n活动、答案与下面的时钟都是原创教学数据。实际执行的是单进程缓存模拟，没有调用模型、检索服务或 Cocos，也没有测量真实玩家体验。"
+    },
+    {
+      "heading": "先拆开三层：知识、回答，以及模型的输入前缀",
+      "body": "[Microsoft 的 RAG 概览](https://learn.microsoft.com/en-us/azure/search/retrieval-augmented-generation-overview) 将检索内容作为模型回答依据。对游戏帮助入口而言，至少有三份不同东西：已批准知识快照、根据快照生成的答案、模型处理重复输入时复用的缓存。三者不能共用一个“已更新”的标志。\n\n1. 知识快照：包含批准文本、来源 ID、适用平台/区服、有效期和内容哈希。修改已发布快照之外的内容不会自动更新它；应准备新快照后切换服务指针。\n2. 答案缓存：应用直接复用最终回答，可以跳过一次生成，但必须确认问题、适用范围、证据与生成政策仍一致。\n3. 提示词缓存：模型供应商复用相同输入前缀的处理工作，通常仍生成本次输出；它不是应用的“问题→最终答案”表。\n\n[Claude 的 Prompt caching 文档](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) 是本期公开工具案例：缓存命中要求对应前缀完全匹配，提示词缓存不改变输出 token 的生成；可通过 cache_creation_input_tokens 与 cache_read_input_tokens 观察读写用量。这里引用 2026-12-11 的滚动文档，未绑定或调用某个模型，不称它为今日新功能。\n\n由此得到的采用建议是：稳定的回答规范放在可复用前缀，当前知识证据仍按请求准备。旧证据若继续被应用送进提示词，供应商缓存不会替你发现游戏规则过期。输入缓存、检索缓存和答案缓存应分别记录命中与成本。"
+    },
+    {
+      "heading": "实施步骤：每次发布都换代，完成时再查一次",
+      "body": "首版只缓存公开、非个性化、单轮帮助问题。账户余额、个人补偿、实验分组或多轮指代问题不进入这张共享答案表；不能把两位玩家的“我还能领多少”当成同一问题。\n\n1. 为知识与回答配置建立不可变 manifest。revision 指向具体规则、语料、提示词与模型配置版本；平台和语言另入缓存键。资料修正但客户端版本未变，也要换 revision。\n2. 索引构建和自查完成后，才激活新 manifest。用发布代次 generation 标识这次激活，同时清缓存；即使从版本二回滚到版本一，也增加代次，避免误接纳回滚前的在途请求。\n3. 请求开始时捕获当前 revision、代次、适用范围与截止时间，用这份快照检索。生成完成后，先检查证据、引用和答案质量，再在同一临界步骤比较代次、来源版本与时效，符合才入缓存和交给显示层。\n4. 失效结果不回写，也不直接展示给原请求者。最多发起一次受预算约束的新请求，或显示当前有效的批准 FAQ；没有匹配内容时说明暂时无法确认，并提供帮助入口。\n\n服务端应从实际使用的知识快照写入 result.revision，不能让语言模型自己声明版本，也不能拿它的“已核实”充当质量检查。缓存键里的平台、语言等范围由可信会话上下文确认；字符串匹配本身不验证权限。\n\n[Azure Cache-Aside 模式文档](https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside) 明确指出，这种按需填充模式不保证缓存与数据源一致。本期的发布代次是针对上述迟到回写的原创简化方案；多实例部署还需共享发布状态，并用事务或原子比较写入，不能把一台进程的计数器当成分布式一致性保证。"
+    },
+    {
+      "heading": "可运行实验：先让旧答案覆盖一次，再拒绝同一次回写",
+      "body": "保存为 answer-cache.mjs，运行 node answer-cache.mjs，无额外依赖。TTL=30、开始时刻 0/10、完成时刻 12/20 都是模拟毫秒，用于手算顺序，不是推荐的生产超时或性能测量。有效期从请求捕获知识快照时起算，本例截止边界为“到期即拒绝”。\n\n完整代码如下。begin 返回的完成回调保留当时的代次与键；activate 会换代并清空已有条目。代码在一次同步调用内比较并写入，中间没有 await。\n\n```js\n/**\n * @file Demonstrate stale answer rejection across knowledge releases.\n * @author liliwei\n * @date 2026-12-11\n * @LastEditors liliwei\n * @LastEditTime 2026-12-11\n */\n/** @returns {void} Require nonempty metadata or text. */\nfunction text(value) {\n  if (typeof value !== 'string' || !value.trim()) throw Error('Invalid text');\n}\n/** @returns {void} Require a nonnegative safe integer clock value. */\nfunction clock(now) {\n  if (!Number.isSafeInteger(now) || now < 0) throw Error('Invalid clock');\n}\n/** @returns {object} Single-process cache; callers supply a monotonic clock. */\nfunction createCache(initialRevision, ttl) {\n  text(initialRevision); clock(ttl);\n  if (ttl === 0) throw Error('Invalid TTL');\n  let revision = initialRevision, generation = 0;\n  const entries = new Map();\n  /** @returns {string} Exact-match key for public, nonpersonal answers. */\n  function key(scope, question) {\n    text(scope?.platform); text(scope?.locale); text(question);\n    return JSON.stringify([revision, scope.platform, scope.locale, question]);\n  }\n  return {\n    /** @returns {void} Activate an already prepared immutable knowledge release. */\n    activate(next) {\n      text(next); revision = next; generation++; entries.clear();\n    },\n    /** @returns {object|null} Frozen answer or a cache miss. */\n    read(scope, question, now) {\n      clock(now); const k = key(scope, question), hit = entries.get(k);\n      if (!hit || now >= hit.expiresAt) { entries.delete(k); return null; }\n      return hit.answer;\n    },\n    /** @returns {Function} Completion callback bound to this release and deadline. */\n    begin(scope, question, now) {\n      clock(now);\n      const k = key(scope, question), g = generation, r = revision;\n      const expiresAt = now + ttl; clock(expiresAt);\n      return (result, finishedAt) => {\n        clock(finishedAt); text(result?.revision); text(result?.text);\n        if (finishedAt < now) throw Error('Clock moved backwards');\n        if (g !== generation || result.revision !== r || finishedAt >= expiresAt) return false;\n        const answer = Object.freeze({ revision: r, text: result.text });\n        entries.set(k, { answer, expiresAt }); return true;\n      };\n    }\n  };\n}\nconst scope = { platform: 'h5', locale: 'zh-CN' }, question = 'Ticket limit?';\nconst oldAnswer = { revision: 'kb-1', text: 'Daily limit: 3' };\nconst newAnswer = { revision: 'kb-2', text: 'Daily limit: 5' };\nconst naive = new Map();\nconst finishOldNaive = () => naive.set(question, oldAnswer);\nnaive.clear(); // Knowledge release changed while the old request was in flight.\nnaive.set(question, newAnswer); finishOldNaive();\nconsole.log('naive', naive.get(question));\nconst cache = createCache('kb-1', 30);\nconst finishOld = cache.begin(scope, question, 0);\ncache.activate('kb-2');\nconst finishNew = cache.begin(scope, question, 10);\nconsole.log('newAccepted', finishNew(newAnswer, 12));\nconsole.log('oldAccepted', finishOld(oldAnswer, 20));\nconsole.log('current', cache.read(scope, question, 21));\nconsole.log('otherPlatform', cache.read({ ...scope, platform: 'mobile' }, question, 21));\nconsole.log('atExpiry', cache.read(scope, question, 40));\n```\n\n例子用精确问题字符串，不做语义缓存。read 返回只含字符串的冻结对象，调用者不能改坏已缓存答案。这里只检查时序与元数据；没有实现引用验真、文本正确性、容量淘汰、请求合并或分布式锁，不能直接当作完整生产服务。"
+    },
+    {
+      "heading": "本次实跑：拒绝旧回写，也保留有用的新答案",
+      "body": "正文代码在 Node.js v26.14.0 实际执行，得到以下结果：\n\n| 检查点 | 结果 | 含义 |\n| --- | --- | --- |\n| 仅清缓存，旧请求最后完成 | kb-1：Daily limit: 3 | 新版 5 张被覆盖 |\n| 新请求于 12 完成 | newAccepted=true | kb-2 回答进入缓存 |\n| 旧请求于 20 完成 | oldAccepted=false | 不允许跨发布代次回写 |\n| 原范围于 21 读取 | kb-2：Daily limit: 5 | 拒绝旧值未误删新值 |\n| 换 mobile 平台读取 | null | 不复用 h5 的回答 |\n| 于 40 读取 | null | 新请求起点 10＋TTL 30，恰好到期 |\n\n另做 12 项行为检查：涵盖旧条目失效、版本一→二→一回滚、完成与读取到期边界、来源版本不匹配、平台/语言/问题隔离、输入修改与非法值；其中四项枚举旧请求完成相对“激活新版、开始新请求、完成新请求”的四种合法插入位置。四种顺序最终都保留新版回答。\n\n这些结果证明小程序按约定处理了事件顺序，不证明模型回答正确或生产服务可靠。TTL 再短也有过期窗口；热更新发布要主动换代，预定活动结束还应将条目截止时间限制为业务有效期与缓存 TTL 的较早者。模型说得再准确，引用的规则过期后也不能继续使用。"
+    },
+    {
+      "heading": "接到 Cocos / Web：云端做生成，客户端只展示当前请求",
+      "body": "首版将检索、生成和共享答案缓存放在业务服务端。Cocos 面板提交问题并携带请求编号，服务端返回 requestId、revision、有效性信息、答案及可核验来源。客户端还要检查面板是否关闭、玩家是否已切换问题/区服；缓存允许回写不代表当前 UI 一定应该显示。\n\n面板采用空闲→加载→显示/降级的固定状态。关闭或换问题后废弃旧 requestId；取消网络请求只能减少无用等待，不能代替服务端的回写检查。流式输出若在生成中跨过发布边界，不要让已经失效的旧回答继续当作有效说明展示；最小实现可先完整核验，再一次显示。\n\n[Cocos Creator 3.8 LTS JSON 资源文档](https://docs.cocos.com/creator/3.8/manual/zh/asset/json.html) 支持把文件导入为 JsonAsset，并通过 json 读取。可将批准的公共 FAQ 作为降级包，带适用范围和内容版本。降级包也要检查是否仍有效；不能因为离线就永久展示旧活动规则。模型密钥不放在游戏包中。\n\nWeb/H5 与小游戏通过各自已批准的网络层访问服务；测试切后台、恢复、换账号和断网。移动端补弱网与面板重建；PC/主机复用协议与状态机，平台网络和审核要求分别适配。本期未做引擎、目标设备或在线模型测试。\n\n运行预算要分别量：网络、检索、生成、队列以及完整展示的 P50/P95；服务端限制在途请求、每会话生成次数和重试总量。并发相同键可合并为一次工作，但合并键也须包含版本与范围，失效时整组拒绝。答案缓存命中可省一次生成；提示词缓存命中仍有输出费用，按供应商实际用量和账单核算。本期没有账单或延迟实测，不写节省比例。\n\n内存缓存还需容量上限与淘汰，冷启动和发布后的集中未命中应压测。历史记录只留排障所需字段；涉及个人信息的回答不进入本例公共缓存。这里不交付第三方素材或权重，采用服务时按所选模型、地区和数据约定另行确认。"
+    },
+    {
+      "heading": "评估指标：命中多，不等于回答值得复用",
+      "body": "| 维度 | 记录与判断 |\n| --- | --- |\n| 正确与有效 | 当前适用规则、证据版本、引用能否支撑结论；单列跨版本错误 |\n| 迟到处理 | 跨发布、到期、范围不符的拒绝数及错误放行数；确认拒绝后未展示旧值 |\n| 可用性 | 有有效 FAQ 时是否正确降级、无证据时是否停止回答；记录不必要拒答 |\n| 时效与负载 | 命中/未命中两组延迟、排队长度、发布后的峰值生成量、合并请求数 |\n| 投入 | 每个有效且被采用回答的实际费用、失败重试与人工修正成本 |\n\n测试集至少包含：相同问法不同平台、活动跨截止时间、资料只修正一处、发布时请求在途、回滚、引用正确但结论写反。知识版本相同只代表依赖集合相同，不代表语言模型没有幻觉；缓存会把一次错误放大给更多人。\n\n精确字符串键是保守起点。以后引入语义缓存，“今天最多能领几张”和“昨天最多能领几张”即使向量很近，也不能直接复用；先验证意图、时间与范围是否一致。本期不把命中率高作为单一上线门槛。"
+    },
+    {
+      "heading": "25 分钟练习：交一条迟到回写时间线",
+      "body": "1. 4 分钟：选一条会热更新的公共规则，写出旧值、新值、适用范围与知识发布编号。画“旧请求开始→发布→新请求完成→旧请求完成”。\n2. 6 分钟：运行代码，保存六行输出。把旧完成调用移到激活之前，再移回最后，解释为何最终都应保持新版；手算 39 与 40 的有效期边界。\n3. 5 分钟：将 revision 按一→二→一回滚，确认最早的在途回调仍应被拒绝。用下方提示词审阅，或人工完成并注明。\n4. 7 分钟：有 Cocos 工程就用两段延迟模拟回包，切换问题和关闭面板，验证旧 requestId 不再展示；无工程则交事件表与预期，注明未做引擎验证。\n5. 3 分钟：提交运行记录、一条有效降级答案和一条应暂不回答的问题；把多实例原子性、真实模型质量与费用列入后续验收。\n\n```text\n你是游戏帮助系统的审阅者。只审阅，不执行发奖或改规则。\n输入：批准的旧/新规则、适用平台与语言、知识发布编号、\n请求开始/完成时间线、缓存键、有效期、面板请求编号。\n输出一张表：事件、当时生效版本、允许写缓存吗、允许显示吗、依据。\n必须检查：清缓存后的旧回写、回滚、到期边界、切平台、换问题。\n版本字段来自可信检索服务，不接受模型自行声明“已更新”。\n证据不足就列缺失项；不得把模拟输出说成线上测试或性能收益。\n```\n\n提示词与实验为原创。四项正式来源于 2026-12-11（Asia/Shanghai）联网检索并打开：三份服务/架构滚动文档与 Cocos 3.8 LTS 手册，均作为既有工具与长期方法引用，不包装成今日新闻。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "Microsoft：RAG 与知识检索概览（2026-12-11 滚动文档快照）",
+      "url": "https://learn.microsoft.com/en-us/azure/search/retrieval-augmented-generation-overview"
+    },
+    {
+      "title": "Claude Platform：Prompt caching，前缀匹配与用量字段（2026-12-11 核验）",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+    },
+    {
+      "title": "Azure Architecture Center：Cache-Aside，一致性限制（2026-11-24 更新；12-11 核验）",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS：JSON 资源与 JsonAsset（2026-12-11 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/zh/asset/json.html"
+    }
+  ]
+}
