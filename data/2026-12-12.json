@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-12",
+  "title": "训练 AI 走向出口：靠近就加分，为什么反而学会兜圈",
+  "summary": "自动试玩的奖励越来越高，角色却在出口旁来回走。用可运行的三状态实验检查奖励目标，比较单向加分与势函数塑形；附 MiniGrid 公开案例、Cocos/Web 接入、审阅提示词和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法 · 原创奖励目标实验",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5、小游戏与移动游戏；PC/主机可迁移训练与验收合同；Node.js v26.14.0 实跑",
+  "tags": [
+    "testing",
+    "gameplay",
+    "design"
+  ],
+  "sections": [
+    {
+      "heading": "场景：训练分数上涨，试玩机器人却不肯出门",
+      "body": "地牢小游戏准备训练自动试玩机器人，检查不同房间能否顺利通关。只有抵达出口才得分，初期反馈很少，于是团队加一条奖励：“每次离出口更近，额外加 1；走远不扣。”机器人很快找到稳定得分办法：向前一步、退回一步，再向前，始终不进出口。\n\n它可能准确优化了你给的分数，却没有完成你想验收的任务。**先检查奖励是否把正确行为排在前面，再比较训练速度。** 本期聚焦奖励目标，不重复讨论动作是否合法或采样停止标志。\n\n这里的 AI 是通过交互回报学习策略的强化学习；奖励塑形是给训练增加引导信号。下方实际运行的是已知规则上的价值迭代，即动态规划：计算不同奖励会偏好什么行为，没有训练神经网络或 Q 学习智能体。生成式助手只用于起草审阅表；状态机和行为树仍可执行移动、受击与结束。场景、代码和数值为原创，不是商业游戏实测。"
+    },
+    {
+      "heading": "公开案例：MiniGrid 的稀疏奖励，与额外加分分开看",
+      "body": "[MiniGrid 2.3.0 的 Empty 环境](https://minigrid.farama.org/v2.3.0/environments/minigrid/EmptyEnv/) 让智能体走到绿色目标格；成功奖励为 1−0.9×step_count/max_steps，失败为 0，小房间可用于检查算法，大房间可研究探索。这是既有公开实验环境，本文没有安装运行，也不把下面三状态例子称为 MiniGrid 复现。\n\n这类任务可以先保留原始奖励，再在训练层添加引导。每步分别记录 baseReward、shapingReward、trainReward；验收同时看实际到达目标、原始回报和路线。包装之后只留一个 reward 字段，会让“加分更多”和“任务更好”难以区分。\n\n[Gymnasium 的 Reward Wrappers 文档](https://gymnasium.farama.org/api/wrappers/reward_wrappers/) 展示 RewardWrapper 与 TransformReward 对返回奖励的变换。接口本身不保证目标保持不变。本期方案需要前后状态，不能只用一个接收 r 的无状态函数完成；实际接入可在自定义 step 包装中保存前一势值，并在 reset 时按新起点初始化。多个并行环境分别保存，不能共用一份上一状态。引用的是 2026-12-12 滚动 API 文档，未声称对应某个新发布版本。"
+    },
+    {
+      "heading": "先算三条边：引导信号也要算退路",
+      "body": "简化地图只有三个状态：0=起点、1=出口旁、2=出口。允许 0→1、1→0、1→2，进入 2 后终止。原始奖励仅在进入出口时为 1，其余为 0；没有玩法倒计时。优化的是折扣累计回报，每晚一步乘一次 γ=0.9，它是目标参数，不是成功概率。\n\n“靠近就加 1”的方式让 0→1 与 1→2 都多得 1，1→0 不扣。直接通关的回报为 1＋0.9×2=2.8；一直往返则为 1＋0.9²＋0.9⁴＋…≈5.263。因此绕圈在这个新目标下确实更划算。\n\n[Ng、Harada 与 Russell 的 ICML 1999 论文](https://ai.stanford.edu/~ang/papers/shaping-icml99.pdf) 第 4 页给出势函数形式 F(s,s′)=γΦ(s′)−Φ(s)，并在其 MDP 条件下说明最优策略保持关系。本期以固定、有界 Φ 和相同 γ 做一个具体检验：取 Φ=[−2,−1,0]，相当于负的剩余格数。\n\n| 转移 | 原始奖励 | 靠近额外加分后的奖励 | 势函数塑形后的奖励 |\n| --- | --- | --- | --- |\n| 0→1 | 0 | 1 | 1.1 |\n| 1→0 | 0 | 0 | −0.8 |\n| 1→2 | 1 | 2 | 2 |\n\n这里加的是“下一状态势值乘折扣，再减当前势值”，不能漏掉 γ，也不能只保留正数部分。对从 s0 到 sT 的 T 步轨迹，把折扣后的势差相加，得到 γ^T×Φ(sT)−Φ(s0)。本例通关时 Φ=0，所以任何完整通关路线的回报都只比原始值多 2，快慢排序不变。\n\n折扣下绕一圈的额外回报不必等于零；本例两步为 1.1＋0.9×(−0.8)=0.38。无限往返的塑形回报为 2，仍低于直接通关的 2.9。不要用“单圈净分必须为零”替代正确的折扣计算。"
+    },
+    {
+      "heading": "可运行实验：先求策略，再按原任务回放",
+      "body": "保存为 reward-shaping.mjs，运行 node reward-shaping.mjs，无额外依赖。solve 对已知三状态模型迭代价值，选择使“本步奖励＋折扣后的后续价值”最大的转移；不是从交互样本学习。rollout 另用原始任务判定到达出口。\n\n```js\n/**\n * @file Audit three reward definitions in an original three-state game.\n * @author liliwei\n * @date 2026-12-12\n * @LastEditors liliwei\n * @LastEditTime 2026-12-12\n */\nimport assert from 'node:assert/strict';\nconst edges = [[1], [0, 2], []];\n/** @param {string} mode Reward variant. @param {number} gamma Discount.\n * @param {number[]} phi State potentials. @returns {object} Values and frozen policy. */\nexport function solve(mode, gamma = 0.9, phi = [-2, -1, 0]) {\n  assert(['base', 'closer', 'potential'].includes(mode));\n  assert(Number.isFinite(gamma) && gamma > 0 && gamma <= 0.95);\n  assert(Array.isArray(phi) && phi.length === 3 &&\n    phi.every(x => Number.isFinite(x) && Math.abs(x) <= 100) && phi[2] === 0);\n  /** @param {number} s State. @param {number} n Next state. @returns {number} Reward. */\n  const reward = (s, n) => Number(n === 2) + (\n    mode === 'closer' ? Number(n > s) :\n    mode === 'potential' ? gamma * phi[n] - phi[s] : 0);\n  let values = [0, 0, 0];\n  for (let k = 0; k < 1000; k++) {\n    const next = edges.map((ns, s) => ns.length\n      ? Math.max(...ns.map(n => reward(s, n) + gamma * values[n])) : 0);\n    const error = Math.max(...next.map((v, s) => Math.abs(v - values[s])));\n    values = next;\n    if (error < 1e-12) break;\n    assert(k < 999, 'Iteration budget exhausted');\n  }\n  const policy = edges.map((ns, s) => ns.length ? ns.reduce((best, n) =>\n    reward(s, n) + gamma * values[n] >\n    reward(s, best) + gamma * values[best] ? n : best) : null);\n  return { values, policy };\n}\n/** @param {number[]} policy Next-state choices. @param {number} cap Audit budget.\n * @returns {object} Trace and base-task outcome; budget exhaustion is not a game terminal. */\nexport function rollout(policy, cap = 12) {\n  assert(Array.isArray(policy) && policy.length === 3 && policy[2] === null);\n  assert(edges.slice(0, 2).every((ns, s) => ns.includes(policy[s])));\n  assert(Number.isSafeInteger(cap) && cap > 0 && cap <= 10000);\n  const trace = [0];\n  while (trace.at(-1) !== 2 && trace.length <= cap)\n    trace.push(policy[trace.at(-1)]);\n  const reached = trace.at(-1) === 2;\n  return { trace, reached, steps: trace.length - 1,\n    baseReward: Number(reached), stop: reached ? 'goal' : 'audit_budget' };\n}\nexport const results = ['base', 'closer', 'potential'].map(mode => {\n  const { values, policy } = solve(mode);\n  return { mode, values, policy, ...rollout(policy) };\n});\nconsole.log(JSON.stringify(results, null, 2));\n```\n\nγ≤0.95、势值绝对值≤100 是本教学程序为迭代预算设置的输入范围，不是论文的理论上限。回放的 12 步只是观察预算，不参与 solve 的目标；到预算返回 audit_budget，不能把它当作游戏失败终局重新训练。"
+    },
+    {
+      "heading": "本次实跑：高价值的那一行，恰好没有通关",
+      "body": "正文代码在 Node.js v26.14.0 实际执行，结果如下，价值保留四位小数：\n\n| 奖励方案 | 起点最优折扣价值 | 出口旁的选择 | 回放结果 | 原始任务奖励 |\n| --- | --- | --- | --- | --- |\n| base：原始奖励 | 0.9000 | 进入出口 | 2 步通关 | 1 |\n| closer：靠近加分 | 5.2632 | 返回起点 | 12 步仍在往返 | 0 |\n| potential：势差塑形 | 2.9000 | 进入出口 | 2 步通关 | 1 |\n\n三行价值使用不同奖励定义，不能直接比较大小决定哪种 AI 更好。原任务结果显示，closer 在本例优化出了不通关的策略；不仅是 12 步不够，它的固定策略在状态 1 永远选择返回。\n\n另做了 150 组折扣与势值组合，与独立解析值 V′(0)=γ−Φ(0)、V′(1)=1−Φ(1) 对照，均保留直接通关策略；21 条“绕若干圈再通关”的轨迹均满足回报差为 2。11 项非法输入及回放预算边界检查通过。\n\n这些检查验证奖励算术和规划结果，不证明强化学习收敛更快。好的势函数可能帮助探索，也可能给有限训练带来不合适的数值尺度；要声称训练效率改善，仍需真实训练、相同预算、多种子与独立地图验收。"
+    },
+    {
+      "heading": "制作流程：把奖励当作一份可审阅的规则",
+      "body": "1. 先冻结原任务：成功、失败、奖励、折扣、动作步长，以及是否真正限时。将原始结算与训练奖励拆开，塑形分不进入玩家金币、掉落或排名。\n2. 定义完整状态与固定 Φ。距离可以由确定性寻路计算，寻路本身不是机器学习。带钥匙、开门、搬运等任务需要相应状态；只看坐标可能无法表达有效进度。\n3. 对成功、死亡等真正终止状态，本例这种“结算后停止”的实现统一令 Φ=0。若是玩法时间用尽，剩余时间应纳入状态；采样器中途暂停则保留真实末状态，不能擅自当终点清零。\n4. 先审循环、绕路和中途失败，再投入训练。γ 与学习器一致；不能在塑形后随手把负值截成零，再沿用同一个保持结论。修改奖励、势函数或缩放策略都重新留版本和验收记录。\n5. 冻结策略，关闭额外探索，在未用于调参的关卡与种子上回放。按通关率、原始回报、完成步数、循环停留、失败类别分别报告，不只画训练分曲线。\n\n“最优策略保持”有明确的状态、折扣和边界前提，也不表示任意近似网络都能找到最优解。有限训练、部分观测或在线改变势函数都需要额外分析。用于自动试玩时，还要区分“最快通关”和“尽量发现故障”的目标；不能期望只奖通关的机器人自然覆盖所有角落。"
+    },
+    {
+      "heading": "迁移到 Cocos / Web：训练侧评分，游戏侧执行",
+      "body": "先在制作工具里完成评分和训练，导出批准后的冻结策略与版本信息。Cocos 的纯规则层按逻辑动作生成 s、action、nextState 和 baseReward，再交给训练适配层算势差；不要按渲染帧反复奖励“仍靠近出口”。状态机处理动作完成与关卡结束，行为树可采用策略建议，碰撞和结算仍由游戏规则裁定。\n\n[Cocos Creator 3.8 LTS JSON 文档](https://docs.cocos.com/creator/3.8/manual/zh/asset/json.html) 支持导入 JsonAsset 并读取 json。可装载带规则版本、状态编码、折扣与策略版本的批准小表；Node 的训练/验证脚本留在制作侧。H5、小游戏与移动端复用纯逻辑合同，PC/主机也可采用同一回放格式；引擎和设备差异仍要分别测试。本期没有运行 Cocos 或真机。\n\n若只把策略用于开发机自动试玩，线上没有 AI 调用费。若交付为端侧 NPC 小表，可缓存批准策略，按完整状态查动作；没有逐次云 API 费，但要测加载、查询、同屏 NPC 峰值与帧耗时，不能说零延迟。策略版本或状态结构不匹配时回退到既有合法规则。\n\n更大的神经策略属于后续实验：端侧记录特征准备、推理与执行的 P50/P95、内存和耗电，设置每逻辑步决策量上限；模型会话缓存按哈希与输入版本区分。若改用云端，还需网络、队列、并发和每局费用预算，超时使用本地规则并拒绝迟到动作。本文未测这些延迟和费用，不给收益比例；训练算力与运行推理成本分开核算。"
+    },
+    {
+      "heading": "25 分钟练习：提交一条刷分路线和一条修复依据",
+      "body": "1. 4 分钟：画三状态图，分别手算直接通关与无限往返的 closer 回报；写清 12 步是验收预算，不是玩法时限。\n2. 6 分钟：运行代码，保留三行结果和路线。检查状态 1 为什么选回头，再手算 potential 的直接通关回报 2.9。\n3. 5 分钟：保持 γ=0.9，把 Φ 改成 [−5,−2,0]，重跑确认路线与原始奖励；价值应变成起点 5.9，而不是仍为 2.9。用下方提示词审阅，或人工完成并注明。\n4. 7 分钟：有 Cocos 测试工程就用自有色块回放两种策略，在调试面板分列原始与训练奖励；没有工程就交转移记录 JSON 和字段定义，标明未做引擎验证。\n5. 3 分钟：交刷分反例、实际输出、终止边界约定，以及下一轮真实训练要比较的通关率与预算。不要把本次规划验证写成模型训练成果。\n\n```text\n请审阅这个自动试玩奖励，不改原始游戏胜负与结算。\n状态0是起点，1是出口旁，2是终点；边为0→1、1→0、1→2。\n进入2原始奖励1，其余0；折扣0.9，终点势值0。\n比较：靠近加1，以及 F=0.9*Phi(next)-Phi(current)。\n请手算直接通关、绕一圈再通关、无限往返的折扣回报。\n分别列原始奖励、塑形奖励、最终路线与终止条件。\n检查漏乘折扣、裁掉负奖励、终点势值非零和跨局旧状态。\n输出一条可运行检查建议；没有训练记录，不得声称加速收敛。\n```\n\n四项正式来源于 2026-12-12（Asia/Shanghai）联网检索并打开。论文为 ICML 1999 版本，公式与条件另核对了 PDF 第 3–4 页；工具为 MiniGrid 2.3.0、Gymnasium 当日 API 文档，引擎为 Cocos 3.8 LTS。均属于长期方法与既有案例，不是今日新闻；本次未采用第三方素材或模型权重。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "Ng、Harada、Russell：Policy invariance under reward transformations（ICML 1999；PDF 第3–4页；2026-12-12 核验）",
+      "url": "https://ai.stanford.edu/~ang/papers/shaping-icml99.pdf"
+    },
+    {
+      "title": "MiniGrid 2.3.0：Empty 环境与稀疏奖励（2026-12-12 核验，未运行）",
+      "url": "https://minigrid.farama.org/v2.3.0/environments/minigrid/EmptyEnv/"
+    },
+    {
+      "title": "Gymnasium：Reward Wrappers（2026-12-12 滚动 API 文档快照）",
+      "url": "https://gymnasium.farama.org/api/wrappers/reward_wrappers/"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS：JSON 资源与 JsonAsset（2026-12-12 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/zh/asset/json.html"
+    }
+  ]
+}
