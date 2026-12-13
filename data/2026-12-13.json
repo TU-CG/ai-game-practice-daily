@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-13",
+  "tags": [
+    "assets",
+    "development",
+    "testing"
+  ],
+  "title": "AI 材质进游戏：颜色与粗糙度，不能用同一种解码",
+  "summary": "AI 生成的石板材质进游戏后像涂了蜡，可能不是生成质量差，而是粗糙度被当成颜色转换。用可运行的灰阶实验分清数值含义、重复解码与材质系数；附 Sampler 公开案例、Cocos 固定版本源码核对和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法 · 原创数值实验",
+  "scope": "Cocos Creator 3.8 LTS 的 3D PBR；源码核对 v3.8.8 / Web、H5、小游戏与移动端；PC/主机流程可迁移；Node.js v26.14.0 实跑",
+  "sections": [
+    {
+      "heading": "场景：石板变得像打蜡，先查数字经过了什么",
+      "body": "一款遗迹探索小游戏，用 AI 从自有石板照片推导材质。美术预览里是粗糙石面，进入游戏却出现更集中的高光。团队准备重新生成，其实还应检查另一种可能：导出粗糙度为约 0.5，导入链路却把它当作颜色，转换成了约 0.216。\n\n**图片都是 PNG，不代表里面的数字都是颜色。** 颜色贴图描述固有色，粗糙度贴图存储材质参数。显示软件把两张灰图画得相似，不证明着色器应同样解释它们。高光异常也可能来自灯光、系数或模型估计；本期只把“数值解释”这一层单独验清。\n\nAI 在这里是制作期的图像到材质学习模型，不等同于文生图大模型。解码、通道打包与 PBR 着色是确定性计算，不是机器学习或强化学习。程序化材质可以和学习模型共同使用；状态机与行为树仍处理游戏行为，不参与颜色转换。\n\n场景、样本、提示词与代码均为原创。实际执行的是数值实验，没有运行 Sampler、生成材质或测量引擎画面。本期聚焦编码和参数，不重复此前法线方向的主题。"
+    },
+    {
+      "heading": "公开工具案例：让模型估计通道，再分别验收",
+      "body": "[Substance 3D Sampler 的 Image To Material](https://experienceleague.adobe.com/en/docs/substance-3d-sampler/using/filters/tools/image-to-material) 区分 AI Powered 与 B2M：前者用机器学习估计法线、高度、粗糙度等，并处理固有色中的光照；后者采用程序化方法。这是既有制作工具，引用 2026-04-07 更新的文档，不是今天发布的新功能。\n\n可采用的流程是：自有照片→估计各通道→人工修正→固定导出规格→引擎验收。单张照片没有给出完整物理真值；模型把暗色污迹误当成结构或材质差异时，解码正确也无法救回内容。先用少量候选检查，再决定是否批量生成。\n\n许可同样要分层。[Adobe FAQ](https://helpx.adobe.com/substance-3d/substance-3d-faq.html) 明确学生与教师免费版限非商业学习用途；不能据此生产商业游戏资产。正式采用应确认商业适用的软件许可及输入图片权利。本练习不下载第三方素材、不要求购买软件；自有样本或下方数字即可完成，也不把图库许可外推到任意输入。"
+    },
+    {
+      "heading": "数据合同：同一个 128，可以代表不同的量",
+      "body": "[glTF 2.0 规范的金属度—粗糙度材质](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#metallic-roughness-material) 要求固有色 RGB 使用 sRGB 编码，而粗糙度和金属度按线性数据存储，分别取合并图的 G、B 通道。颜色的 alpha 不做 RGB 的 sRGB 解码。本例用这一明确合同解释数字，暂不模拟引擎近似、纹理过滤或压缩。\n\n先将字节归一化为 x=byte/255。标准 sRGB 解码在 x≤0.04045 时取 x/12.92，否则取 ((x+0.055)/1.055)^2.4；粗糙度数据直接保留 x。这里“线性数据”只表示不套这条颜色曲线，不表示最终高光与粗糙度成线性关系。\n\n| 数据用途 | 对 128 的处理 | 应交给后续计算的值 |\n| --- | --- | --- |\n| sRGB 固有色的一个 RGB 分量 | 归一化后解码一次 | 约 0.215861 |\n| 粗糙度参数 | 只归一化 | 约 0.501961 |\n| 粗糙度误当颜色 | 多做颜色解码 | 错成约 0.215861 |\n| 颜色已解码后又解码 | 重复转换 | 错成约 0.038263 |\n\n这几项是参数值，不是屏幕亮度，也不是实测反射强度。标准 PBR 中较低粗糙度通常使高光更集中，但不能据此说亮度增加了固定倍数。不要通过调暗灯光掩盖参数错误。\n\n处理位置也必须记录：文件写入了什么数值、纹理采样是否已经转换、着色器是否又转换。最终颜色输出到显示设备的编码是另一端的工作，不应拿来修改粗糙度。"
+    },
+    {
+      "heading": "可运行实验：黑白两端都对，中间仍可能全错",
+      "body": "保存为 material-values.mjs，运行 node material-values.mjs，无额外依赖。输入是人工指定的单通道字节，不读取图片；wrongRoughness 与 twiceDecodedColor 故意展示错误路径。\n\n```javascript\n/**\n * @file Compare color decoding and roughness data with synthetic byte samples.\n * @author liliwei\n * @date 2026-12-13\n * @LastEditors liliwei\n * @LastEditTime 2026-12-13\n */\n/** @param {number} x A finite normalized sample. @returns {number} Validated value. */\nexport function unit(x) {\n  if (!Number.isFinite(x) || x < 0 || x > 1) throw new RangeError('Invalid unit value');\n  return x;\n}\n/** @param {number} encoded sRGB-encoded value in [0,1]. @returns {number} Linear RGB value. */\nexport function decodeSRGB(encoded) {\n  const x = unit(encoded);\n  return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;\n}\n/** @param {number} byte Integer byte from an ideal, unfiltered texture.\n * @returns {object} Correct values and two deliberately incorrect conversions.\n */\nexport function inspect(byte) {\n  if (!Number.isInteger(byte) || byte < 0 || byte > 255) throw new RangeError('Invalid byte');\n  const raw = byte / 255;\n  const color = decodeSRGB(raw);\n  return { byte, raw, color, roughness: raw,\n    wrongRoughness: color, twiceDecodedColor: decodeSRGB(color) };\n}\nfor (const byte of [0, 64, 128, 192, 255]) console.log(JSON.stringify(inspect(byte)));\n```\n\n代码已在 Node.js v26.14.0 执行。部分实际输出如下，显示到六位小数：\n\n| 字节 | 正确粗糙度 | 正确颜色解码 | 颜色重复解码 |\n| --- | --- | --- | --- |\n| 0 | 0.000000 | 0.000000 | 0.000000 |\n| 64 | 0.250980 | 0.051269 | 0.004051 |\n| 128 | 0.501961 | 0.215861 | 0.038263 |\n| 192 | 0.752941 | 0.527115 | 0.240002 |\n| 255 | 1.000000 | 1.000000 | 1.000000 |\n\n只测 0 和 255，错误解码仍给出相同结果，因此校准件必须包含中间灰阶。另对全部 256 个字节检查单调性及编码往返，并核对独立参考点与非法输入；254 个中间字节的粗糙度都会被错误颜色解码改变。这是有限数值集合的结论，不是 AI 材质失败率。\n\n实验没有 GPU 采样、mipmap、通道压缩或色调映射，不能把数值表当成 Cocos 截图的取色预期；也没有证明任何 AI 石板候选已经合格。"
+    },
+    {
+      "heading": "Cocos 接入：按固定版本查两条路径，不盲套一个开关",
+      "body": "本次核对 [Cocos Engine v3.8.8 的 builtin-standard.effect](https://raw.githubusercontent.com/cocos/cocos-engine/v3.8.8/editor/assets/effects/builtin-standard.effect)：固有色采样的 RGB 会调用 SRGBToLinear；PBR 采样的 G 则直接乘粗糙度系数。这说明两类数据在该着色器中有不同处理。本文的标准 sRGB 数值不代表引擎函数逐位实现；实际导入、采样格式、宏与后端仍需在项目版本核对。\n\n先建一个独立测试场景，用自有平面或球体，固定灯光、相机、曝光和其他参数。不要一上来比较两套不同环境下的完整材质。\n\n1. 先用常数粗糙度建立参照。做几张中间灰阶的测试图，分别对应 64/255、128/255、192/255；保持同一网格、UV 和其他设置。\n2. 接粗糙度图时启用 USE_PBR_MAP，将测试值放 G，其他通道固定且满足当前材质用途。把粗糙度乘数设为 1，再与同值常数材质对照。图为约 0.502、系数仍为 0.5，会得到约 0.251；这是乘数问题，不能误诊成 sRGB 问题。\n3. 不改原文件，只审计转换链：导出预设→导入处理→实际纹理格式→采样→着色器。目标是粗糙度数值到达材质参数时保持含义，不是在所有平台寻找一个名字相同的勾选框。已由硬件完成的颜色解码不能又在 shader 重复做。\n4. 校准通过后才换 AI 候选；先保持常数固有色检查粗糙度，再恢复颜色图。异常若跟着候选走，回到通道内容审核；若校准件也异常，优先修链路。\n5. 最后使用发行压缩设置，在目标设备、近远距离及移动镜头下复查。保存素材哈希、引擎版本、材质系数和构建配置，让后续换图仍能复现。\n\n以上是接入方案，本期未启动 Cocos。默认 2D Sprite 不直接使用这套 3D PBR 接法；需要动态光照时另验自己的材质。H5、小游戏与移动端分别检查后端和压缩配置；PC/主机可复用数据合同与校准流程，不能照抄一个未经核验的编辑器设置。"
+    },
+    {
+      "heading": "让 AI 帮忙审阅：交转换记录，不只说“看起来太亮”",
+      "body": "把 AI 放在两处：制作模型提出通道候选；已有编程助手审阅导入证据和最小实验。助手看见文件名 roughness.png，不能因此证明文件内没有做过颜色变换。让它标注未知，比让它猜设置更有用。\n\n```text\n请审阅这份游戏 PBR 材质导入记录。\n目标：保留批准后的粗糙度数值，不通过改灯光掩盖错误。\n输入：引擎/工具版本、输入图片权利说明、导出预设、通道含义、\n文件字节样本、导入变换、GPU 纹理格式、着色器相关函数与材质系数。\n另附 64/128/192 校准图与对应常数材质的结果。\n输出：已知事实、缺失证据、重复/遗漏转换的候选位置、最小验证步骤。\n区分模型估计错误、通道错误、颜色解码错误、乘数和灯光问题。\n只改一个因素做对照；没有运行记录就写待验证。\n不要凭 PNG 后缀猜颜色空间，不要编造商用许可或性能收益。\n```\n\n缓存候选时包含原图哈希、算法/工具版本与参数；缓存导出件时再加通道约定、导出预设和压缩设置。相同文件名不是相同材质。审核拒绝的候选留下原因，避免下次又把它当新版本采用。"
+    },
+    {
+      "heading": "评估与运行成本：按批准材质计投入",
+      "body": "| 检查面 | 保留的证据 |\n| --- | --- |\n| 数值链路 | 中间灰阶的预期/实值、转换次数、通道和乘数；说明容差与采样方式 |\n| 素材质量 | 同灯光下的材质辨识、残留光照、接缝、局部粗糙度误判；人工批准与返工原因 |\n| 发行稳定性 | 不同平台和压缩版本的校准结果、远处与运动中的闪烁；缺图时的回退 |\n| 运行代价 | 纹理加载时间、峰值内存、相同设备与镜头下的帧耗时分布；标明分辨率和格式 |\n| 制作投入 | 生成、修正、导出、审核总时间及实际软件/服务费用，按最终批准材质统计 |\n\n本方案把 AI 留在制作侧，玩家端只加载批准纹理，没有在线模型请求、推理排队或按次 AI 调用费；仍有纹理采样、显存和加载开销。用数据处理正确不能推出“省了多少帧”。\n\n制作侧记录实际执行位置、耗时与机器负载；若所选服务在云端，再记录上传、排队、输入输出量和账单。控制批量与重试，生成失败沿用已批准材质或手工流程。运行时素材缺失则回退到已批准基础材质，不阻塞关卡等待 AI。本次未调用模型、购买素材或测量费用，因此不填单价和节省比例。"
+    },
+    {
+      "heading": "25 分钟练习：交一个中间灰反例和一份转换清单",
+      "body": "1. 4 分钟：选一个材质，列出固有色、粗糙度各自的数据含义、通道与系数。没有工程就采用本文石板场景，未知配置明确留空。\n2. 6 分钟：运行代码并保留输出。手算 128/255，说明为什么正确粗糙度与颜色解码不同；再只看黑白两行，解释为何会漏检。\n3. 5 分钟：用上面提示词审阅真实记录，或人工填写并注明。加入“粗糙度系数 0.5”的反例，区分乘数与重复解码。\n4. 7 分钟：有 Cocos 3D 工程就对照中间灰校准图与常数材质，保存相同环境的结果；没有工程就交预期值表及待测步骤，不把脚本通过写成引擎通过。\n5. 3 分钟：交运行输出、通道合同、转换位置、一个仍未排除的原因和回退材质。验收目标是能定位错误发生在哪一层，再决定是否需要重新生成。\n\n本期四项正式来源于 2026-12-13 联网核验：Sampler 与 FAQ 为滚动帮助文档，glTF 页面标注 2.0.1，Cocos 源码固定 v3.8.8。内容是长期实用方法与原创实验，不报告新发布消息或商业项目效果。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "Adobe Substance 3D Sampler：Image To Material，AI Powered / B2M（2026-04-07 更新；2026-12-13 核验）",
+      "url": "https://experienceleague.adobe.com/en/docs/substance-3d-sampler/using/filters/tools/image-to-material"
+    },
+    {
+      "title": "Adobe Substance 3D FAQ：订阅与学生/教师非商用限制（2026-04-02 更新；2026-12-13 核验）",
+      "url": "https://helpx.adobe.com/substance-3d/substance-3d-faq.html"
+    },
+    {
+      "title": "Khronos glTF 2.0 规范：颜色编码与金属度/粗糙度数据（页面 2.0.1；2026-12-13 核验）",
+      "url": "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#metallic-roughness-material"
+    },
+    {
+      "title": "Cocos Engine v3.8.8：builtin-standard.effect 的颜色与 PBR 采样路径（2026-12-13 核验）",
+      "url": "https://raw.githubusercontent.com/cocos/cocos-engine/v3.8.8/editor/assets/effects/builtin-standard.effect"
+    }
+  ]
+}
