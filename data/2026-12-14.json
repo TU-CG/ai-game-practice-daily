@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-14",
+  "tags": [
+    "content",
+    "testing",
+    "development"
+  ],
+  "title": "让 AI 写分支剧情：还有选项，也可能永远到不了结局",
+  "summary": "玩家还能在广场和塔门之间来回走，剧情却已经无法完成。把 AI 的分支草案变成有限状态图，区分起点可通关、没有按钮和无法收尾；附可运行检查、ink/inkjs 工具案例、Cocos 接入与 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法 / 原创有限状态实验",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5 与小游戏；移动、PC/主机可迁移叙事状态合同与验收流程",
+  "sections": [
+    {
+      "heading": "场景：捐出唯一金币后，故事只剩下往返",
+      "body": "团队让 AI 起草一个登塔短故事：玩家在广场有一枚金币，可以买钥匙，也可以捐给旅人；来到塔门，有钥匙才能进入结局，没有钥匙可以返回广场。逐句阅读都通顺，路线图也画着广场→塔门→结局。\n\n问题藏在选择之后：先捐钱，就再也买不起钥匙。广场仍能前往塔门，塔门仍能返回广场，界面没有报错，却永远不能收尾。**“起点存在一条通关路线”和“每个可达状态都还留有收尾路线”，是两种不同保证。**\n\n本期让生成式语言模型在制作期起草文案、条件与后果；用确定性的状态遍历验收，不训练强化学习模型。状态机负责剧情推进，行为树可以驱动 NPC 表演；遍历搜索不因与 AI 配合就变成机器学习。程序化拼接也能产生相同问题，同样需要检查。\n\n故事、提示词、代码和故障均为原创教学示例。实际运行的是下方规则模型，没有商业项目数据、模型质量对比或引擎实测。本期检查资源与剧情状态，不讨论角色能否穿过物理门洞。"
+    },
+    {
+      "heading": "先给 AI 规则合同，再让它写漂亮台词",
+      "body": "把每个选项拆成稳定 ID、显示文字、前置条件、状态变化和目标节点。台词说“我借给你钥匙”不等于 key 已经变成 true；模型写“所有路线已验证”也不构成执行证据。\n\n1. 策划先批准目标：本例要求任何可达的非结局状态，都至少存在一条进入塔内的路线。若允许失败结局，应明确列为合法终点，而不是把任意死路标成成功。\n2. 限定节点与变量：square、gate、end；coin 只有 0/1，key 为布尔值。没有补充金币、隐藏商人、随机掉落或外部任务。AI 不能靠未声明的规则解释漏洞。\n3. AI 起草候选，人工复核文意与条件。导入时校验 ID、类型、目标引用、数值范围及允许的操作；将规则变成审核过的解释器数据，不执行模型输出的任意脚本。\n4. 遍历实际状态，输出最短失败路线与末状态。把证据交回 AI，请它只修改允许的规则；再次运行后，策划检查修复是否破坏剧情动机。\n\n可复制提示词：\n\n```text\n你是叙事原型助手。请起草“广场买钥匙、进入塔内”的短分支。\n初始 node=square、coin=1、key=false。\n买钥匙：coin=1 且无钥匙才可选，扣1币并获得钥匙。\n捐赠：有1币可选，扣1币，不给钥匙。\n广场可到塔门，塔门可返回；开门必须有钥匙，进入 end。\n输出每个选项的 id、text、requires、effects、target；文案不超过30字。\n不得新增变量、金币来源、隐藏条件或执行代码。\n验收要求：每个可达非结局状态都存在到 end 的路线。\n先手推 donate→go，列出它暴露的问题；没有工具实跑就标“待验证”。\n允许的修复：在无钱无钥匙的塔门增加求助，获得钥匙；保留捐赠选择。\n分别提交原规则与最小修复，解释求助台词为何能支撑状态变化。\n```\n\n这里的求助是已批准的新规则，不是让模型自行放宽验收。如果故事要求捐赠导致失败，可改成明确的失败结局并调整验收合同；两种修复不能混为同一个产品决定。"
+    },
+    {
+      "heading": "检查的对象：节点名加完整状态，而不是节点名本身",
+      "body": "square、coin=1、key=false 与 square、coin=0、key=false，画面位置相同，未来选择却不同。只按节点名去重，会把关键差异抹掉。本例用 [node,coin,key] 作为状态身份；所有影响后续选择的内容都必须进入状态。\n\n| 选项 ID | 条件与后果 |\n| --- | --- |\n| buy | 广场、有1币且无钥匙；币变0、获得钥匙，留在广场 |\n| donate | 广场、有1币；币变0，钥匙不变 |\n| go / back | 在广场与塔门之间移动，资源不变 |\n| unlock | 塔门、有钥匙；进入 end |\n| ask_help | 仅修复版：塔门、无币无钥匙；获得钥匙，留在塔门 |\n\n验收分两步。先从初始状态向前遍历，收集所有能真正到达的状态和合法转移。再把结局标为“能收尾”，反复把“至少有一条边通向已标状态”的前驱也标上。遍历结束后，仍未标上的可达状态，就是本合同下无路收尾的区域。\n\n这能发现没有按钮的死路，也能发现有按钮、但封闭循环的软锁。它只证明“有一条可选路线”，不保证玩家随便点、一直返回也会自动结束。若要求所有选择序列最终结束，需要额外定义循环与进展条件。\n\n真实剧情可能还依赖访问次数、一次性选项、背包、任务进度和随机状态。漏掉这些量，检查可能得出错误结论；本模型也不覆盖外部服务器改变资源的情况。"
+    },
+    {
+      "heading": "可运行实验：从结局反向找回仍有希望的状态",
+      "body": "保存为 story-audit.mjs，运行 node story-audit.mjs，无额外依赖。choices 只服务于本例内部产生的三类状态，不是接收任意模型 JSON 的通用校验器。audit 的状态预算耗尽会明确抛出 incomplete，不能把未完成搜索当作通过。\n\n```javascript\n/**\n * @file Audit an original finite story for reachable states without an ending path.\n * @author liliwei\n * @date 2026-12-14\n * @LastEditors liliwei\n * @LastEditTime 2026-12-14\n */\n\n/** @param {Array} s [node, coin, key]. @returns {string} Complete state identity. */\nexport function stateKey(s) { return JSON.stringify(s); }\n\n/** @param {Array} s Story state. @param {boolean} rescue Enable help route.\n * @returns {Array} Legal [choiceId, nextState] pairs; never mutates s. */\nexport function choices([node, coin, key], rescue) {\n  if (node === 'end') return [];\n  if (node === 'square') return [\n    ...(coin === 1 && !key ? [['buy', ['square', 0, true]]] : []),\n    ...(coin === 1 ? [['donate', ['square', 0, key]]] : []),\n    ['go', ['gate', coin, key]],\n  ];\n  return [\n    ['back', ['square', coin, key]],\n    ...(key ? [['unlock', ['end', coin, key]]] : []),\n    ...(rescue && !key && coin === 0\n      ? [['ask_help', ['gate', 0, true]]] : []),\n  ];\n}\n\n/** @param {boolean} rescue Enable the approved repair.\n * @param {number} limit Maximum unique states; exhaustion is inconclusive.\n * @returns {object} Reachable graph, ending reachability, and shortest witnesses. */\nexport function audit(rescue = false, limit = 100) {\n  if (typeof rescue !== 'boolean' || !Number.isSafeInteger(limit) || limit < 1)\n    throw new TypeError('Invalid audit options');\n  const start = ['square', 1, false];\n  const nodes = new Map([[stateKey(start), { state: start, trace: [], edges: [] }]]);\n  const queue = [stateKey(start)];\n  for (let i = 0; i < queue.length; i++) {\n    const item = nodes.get(queue[i]);\n    for (const [action, next] of choices(item.state, rescue)) {\n      const key = stateKey(next);\n      item.edges.push(key);\n      if (nodes.has(key)) continue;\n      if (nodes.size >= limit) throw new Error('Audit incomplete: state budget');\n      nodes.set(key, { state: next, trace: [...item.trace, action], edges: [] });\n      queue.push(key);\n    }\n  }\n  const canEnd = new Set([...nodes].filter(([, n]) => n.state[0] === 'end').map(([k]) => k));\n  // Backward fixed point: mark states with at least one route into the known set.\n  let changed = true;\n  while (changed) {\n    changed = false;\n    for (const [key, n] of nodes) {\n      if (!canEnd.has(key) && n.edges.some(next => canEnd.has(next))) {\n        canEnd.add(key); changed = true;\n      }\n    }\n  }\n  const bad = [...nodes.values()].filter(n => !canEnd.has(stateKey(n.state)));\n  return {\n    states: nodes.size,\n    edges: [...nodes.values()].reduce((sum, n) => sum + n.edges.length, 0),\n    startCanEnd: canEnd.has(stateKey(start)),\n    noChoice: bad.filter(n => n.edges.length === 0).length,\n    trapped: bad.map(({ state, trace }) => ({ state, trace })),\n  };\n}\n\nconsole.log(JSON.stringify({ variant: 'original', ...audit(false) }));\nconsole.log(JSON.stringify({ variant: 'with_help', ...audit(true) }));\n```\n\n向前遍历采用队列，所以首次记录的 trace 是按选项次数计算的最短见证；它不是玩家最常走的路线。反向部分用简单的反复扫描便于阅读；大型内容可改用反向邻接表和队列。全文不执行文本中的条件表达式，生成数据必须经过单独的白名单解析。"
+    },
+    {
+      "heading": "本次实跑：起点能通关，仍有两个状态被困住",
+      "body": "正文代码在 Node.js v26.14.0 执行，得到以下结果。数量来自这个手写模型，不是 AI 内容出错率，也不是玩家流失比例。\n\n| 版本 | 可达状态 / 转移 | 起点存在通关路线 | 非结局无选项状态 | 无法收尾状态 |\n| --- | --- | --- | --- | --- |\n| 原规则 | 7 / 9 | 是 | 0 | 2 |\n| 增加求助 | 7 / 10 | 是 | 0 | 0 |\n\n原规则的最短失败见证是 donate，末状态为 [square,0,false]；随后 go 到 [gate,0,false]，仍无路收尾。两个状态构成封闭往返，因此只找“没有按钮”的节点会全部漏掉。\n\n修复版只增加一条可达转移：在 gate、coin=0、key=false 时求助，抵达已有的 gate、coin=0、key=true。状态总数没增加，但终于能 unlock。原来的 buy→go→unlock 路线仍然有效，捐赠路线也得以保留。\n\n另从每个可达状态独立做向前搜索，与反向标记逐项对照，两版共 14 项一致；检查 19 条转移的金币范围、钥匙保持和开门条件，并回放两条失败见证。12 项预算不足和 9 项非法选项参数检查通过。\n\n这些结果只证明已声明的有限模型。若台词写成“旅人拒绝帮助”，数值图仍能通过，但故事语义已经冲突；还需人工审核。若增加二十个布尔标记，组合空间会迅速扩大；达到预算应报告未知，采用分章检查与针对性回放，不能宣称全剧情已穷尽。"
+    },
+    {
+      "heading": "公开工具案例：用 ink 承载批准规则，用 inkjs 接 Web",
+      "body": "[ink 官方写作指南](https://github.com/inkle/ink/blob/master/Documentation/WritingWithInk.md) 支持变量、条件选项和跳转，也区分默认只选一次的选项与可重复选项。迁移本文时，go/back 的可重复语义必须保留；否则模型与实际故事并非同一套规则。ink 是叙事脚本工具，本身不是生成式 AI，也不会因为编译成功就保证每个分支能收尾。\n\n[inkjs 原作者仓库](https://github.com/y-lohse/inkjs) 提供 JavaScript 运行时，通过 Story 加载编译内容，推进文本并读取当前选项；README 的兼容表列出 inklecate 1.2.0 与 inkjs 2.3.0 的对应关系。这里按 2026-12-14 文档快照引用，不称为最新版本，也未安装运行 inkjs。正式采用要固定编译器、运行时和内容版本。\n\n可迁移流程是：AI 提案→审核规则与文本→编译→实际运行时回放→Cocos UI。本文的七状态程序是独立教学模型，不是 Ink 解析器或其完整验证器。复杂项目最好直接从运行时复制完整存档并分支执行；如使用简化模型，要将它与正式运行时逐步对照。\n\n尤其要检查一次性选项、访问计数、外部函数和存档恢复。把节点名和两个变量复制过去，不一定复制了整个故事状态。工具与内容授权也分开处理；本练习没有下载第三方剧情、配音或图片，正式采用外部故事与生成服务时另核对其使用条件。"
+    },
+    {
+      "heading": "接入 Cocos：规则负责结果，按钮只提交选择",
+      "body": "[Cocos Creator 3.8 LTS JSON 资源文档](https://docs.cocos.com/creator/3.8/manual/zh/asset/json.html) 说明 JSON 可作为 JsonAsset 导入，通过 json 取得数据。可以把审核后的自定义规则表交给自己的叙事解释器；若采用 inkjs，则加载它要求的编译格式，不能把本文的任意 JSON 当作 Ink 内容。\n\n接入时保持三个边界：内容包包含 storyVersion 和规则；存档包含内容版本与完整状态；UI 只显示当前批准的可选项。玩家点击后，规则层按最新状态复核 choiceId，再一次性结算资源与节点，最后刷新文字和按钮。不要让按钮先扣钱、剧情脚本再扣一次。连续点击、关闭面板、存档重载后都要回放同一条 donate→go→ask_help→unlock。\n\n小游戏/H5 可先在纯 JS 规则层复用实验，再测容器内存与脚本兼容；移动原生、PC/主机可迁移同一状态合同与失败见证，具体运行时接入另验。以上均为待接入方案，本期未运行 Cocos。\n\n| 验收面 | 留下什么证据 |\n| --- | --- |\n| 规则完整性 | 搜索是否完成、可达状态/转移数、无法收尾区域和最短见证；不把状态占比当玩家概率 |\n| 内容体验 | 选项文字与真实条件一致、资源变化有解释、修复没有抹掉选择的意义 |\n| 接入一致性 | 正式运行时与模型逐步状态、重复点击、版本不符存档及恢复回放 |\n| 制作效率 | 每份最终批准分支的生成、审核、返工时间和实际费用 |\n\n本方案 AI 在制作侧，运行时只在端侧执行批准规则，没有云推理请求或按次模型费；仍需测脚本加载、选择处理和 UI 更新耗时。遍历留在制作工具中，不在玩家每次点击时扫描全部剧情。\n\n制作端若用云模型，记录排队、调用延迟、输入输出量与实际账单，限制并发和重试；本地模型则记录机器负载与耗时。按规则、提示词、模型和内容版本缓存候选，按内容哈希与检查器版本缓存验收结果。生成失败沿用批准稿；运行包加载失败或存档版本不匹配时，显示可恢复入口并保留原存档，不临时让 AI 补规则。本期没有模型费用或性能收益实测。"
+    },
+    {
+      "heading": "25 分钟练习：交一条仍有按钮的失败路线",
+      "body": "1. 4 分钟：手画广场、塔门、结局，分别推演 buy 和 donate；写下两次回到广场时的资源差异。明确你的项目是否允许失败结局。\n2. 6 分钟：运行代码，保存两行输出；把预算改为 6，确认得到 incomplete，而不是“没有发现问题”。解释修复前后为何状态数不变。\n3. 5 分钟：用提示词起草选项，或手工填写并注明。故意让求助台词不交付钥匙，检查文意与 effects；不要把规则通过写成叙事已审核。\n4. 7 分钟：已有 Cocos 工程就接三个文本节点和选择按钮，回放捐赠、返回、求助和重载；没有工程就交逐步状态表，标明引擎验证待做。\n5. 3 分钟：提交失败见证、最小修复、一次预算不足结果，以及一个模型尚未包含的真实状态变量。\n\n本期三项来源均于 2026-12-14 联网检索并打开核验，属于长期方法与既有工具，不是当日新品。适用基线为 Cocos Creator 3.8 LTS；ink 与 inkjs 的 master 文档按核验日使用，正式工程固定版本后再回放。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "ink 官方：Writing with ink，变量、条件和一次性/可重复选项（master，2026-12-14 核验）",
+      "url": "https://github.com/inkle/ink/blob/master/Documentation/WritingWithInk.md"
+    },
+    {
+      "title": "inkjs 原作者仓库：JavaScript 运行时及兼容表（master，列 inkjs 2.3.0 / inklecate 1.2.0；2026-12-14 核验）",
+      "url": "https://github.com/y-lohse/inkjs"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS：JSON 资源与 JsonAsset（2026-12-14 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/zh/asset/json.html"
+    }
+  ]
+}
