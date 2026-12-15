@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-15",
+  "title": "训练 AI 陪练：老师接管后通关，成绩应该算谁的",
+  "summary": "AI 陪练在测试中四局全过，可能只是老师每次都替它纠偏。用实际拟合的小策略，分开专家标签、接管动作与自主成绩；附 DAgger 工具案例、Cocos/Web 接入、审阅提示词和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用验收方法 / 原创模仿学习实验",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5 与小游戏；移动、PC/主机可迁移采集与验收合同；Node.js v26.14.0 实跑",
+  "tags": [
+    "gameplay",
+    "testing",
+    "development"
+  ],
+  "sections": [
+    {
+      "heading": "场景：四局全过，却不能撤掉老师",
+      "body": "一款护送游戏训练机器人沿路线前进。机器人偏离中线时，测试控制器替它纠正；回放结束，报告写着“四局全部恢复”。把控制器关掉再跑，四局却都停在路线外。\n\n**有人帮助的系统表现，与策略独立完成任务的能力，要分别统计。** 老师可以改善采集安全性，也可以提供正确动作标签；这两件事都不意味着学习器已经会做。本期专门检查接管如何影响验收，不重讲近期讲过的奖励设计。\n\n这里使用监督式模仿学习：从观测与专家动作学习控制。没有奖励优化，不是强化学习，也不使用生成式模型或世界模型。路线仍可由搜索给出，状态机或行为树管理受击、停止与恢复；学习器只负责获准移动时的横向建议。\n\n场景、数据、代码均为原创。实际拟合的是一维最近邻策略，没有训练神经网络、运行 Cocos 或使用真实玩家数据。这个极简任务直接用规则控制器通常更合算，实验用于检查学习流程和成绩归属。"
+    },
+    {
+      "heading": "公开工具案例：DAgger 保存的标签，不一定是当时执行的动作",
+      "body": "[DAgger 的 AISTATS 2011 论文](https://proceedings.mlr.press/v15/ross11a.html) 讨论行动改变后续观测分布的问题。[imitation 的算法说明](https://imitation.readthedocs.io/en/stable/algorithms/dagger.html) 给出实用循环：运行当前策略、收集它遇到的观测、查询专家动作、合并数据后再训练。专家需要能回答这些新状态；理论结论有条件，不能简化成“补一次数据就会成功”。\n\n本期最关键的接口细节来自 [imitation 的 DAgger API](https://imitation.readthedocs.io/en/stable/_api/imitation.algorithms.dagger.html)：采集器可在专家和学习器动作之间选择，但保存的监督动作仍是专家动作。其 beta 表示使用专家动作的概率，不是模型置信度；它也不等于“专家动作与学习器不同”的比例。\n\n因此，读到数据中的 expertAction，不能据此重建真实运动。额外保存 proposedAction、executedAction、controller 和 takeoverReason，才能解释这一步由谁完成。一次专家查询可能没有接管；专家被选中时也可能恰好与学习器给出相同动作。\n\n上述文档按 2026-12-15 的 stable 页面快照核验，未安装 imitation 或验证其依赖组合。下面的“意见不同时替换”是原创教学接管规则，不复刻该库的随机 beta 调度。这是长期方法和既有工具案例，不是今日新闻。"
+    },
+    {
+      "heading": "实施步骤：同一策略，开关接管后各跑一遍",
+      "body": "教学状态 e 是相对中线的横向误差；每个逻辑步执行动作 a∈{−1,0,1}，下一状态为 e+a。没有惯性、碰撞、持续侧风或渲染时间。专家在 |e|≤0.5 时保持，否则向中线移动一单位。每段固定六步，末步 |e|≤0.5 算恢复；这个指标不是完整护送通关。\n\n1. 初始示范只有 e=−0.25、0、0.25，标签都是 0。采用一近邻：查询时复制距离最近样本的标签；等距保留较早样本。拟合保存数据，不做梯度更新，属于非参数监督学习。\n2. 预先固定两轮采集：每轮从 e=−2、+2 各跑六步，全程由当前学习器执行。专家只标注，标签不改变轨迹；将这十二条加入旧数据后重新拟合。保留重复状态，不悄悄去重或改权重。\n3. 冻结三版策略，再用未加入训练的起点 −2.75、−1.75、+1.75、+2.75 评估。每版分别跑自主组和辅助组；辅助组在专家与学习器意见不同时替换动作，其他条件相同。\n4. 两组都记录专家标签，便于审计，但只有辅助组允许执行专家动作。评估轨迹不能回流本次训练。固定两轮再看结果；如果看完留出集继续调模型，就需要新的最终测试。\n\n真实游戏按整局、地图和测试员划分数据，不能把同一局的相邻帧随机分到训练和最终测试。接管往往发生在困难状态；只保留“未接管片段”会改变样本组成，也不能据此代表整局自主能力。"
+    },
+    {
+      "heading": "可运行实验：把提议、标签和实际执行一起留下",
+      "body": "保存为 takeover-audit.mjs，执行 node takeover-audit.mjs，无额外依赖。fit 返回独立数据快照；rollout 的 label 始终进入日志，是否接管由 assisted 单独决定。这里的 teacherQueries 统计每段六次审计查询，包含最后一版“零接管”的情况。\n\n```javascript\n/** Original supervised imitation experiment; no neural network or external service. */\nexport const expert = e => Math.abs(e) <= 0.5 ? 0 : -Math.sign(e);\nexport const demo = [-0.25, 0, 0.25].map(e => ({ e, label: 0 }));\n\n// One-nearest-neighbor fitting stores a copy of labeled examples.\nexport function fit(rows) {\n  if (!Array.isArray(rows) || !rows.length || rows.some(r =>\n    !Number.isFinite(r.e) || ![-1, 0, 1].includes(r.label)))\n    throw new TypeError('Invalid examples');\n  const data = rows.map(r => ({ ...r }));\n  return e => {\n    if (!Number.isFinite(e)) throw new TypeError('Invalid observation');\n    let best = data[0];\n    for (const r of data)\n      if (Math.abs(r.e - e) < Math.abs(best.e - e)) best = r;\n    return best.label; // Equal distance keeps the earlier example.\n  };\n}\n\n// Six fixed logic steps. Teacher labels never change autonomous execution.\nexport function rollout(policy, start, assisted = false) {\n  if (!Number.isFinite(start) || typeof assisted !== 'boolean')\n    throw new TypeError('Invalid rollout');\n  let e = start;\n  const trace = [];\n  for (let t = 0; t < 6; t++) {\n    const proposed = policy(e), label = expert(e);\n    if (![-1, 0, 1].includes(proposed)) throw new TypeError('Invalid action');\n    const takeover = assisted && proposed !== label;\n    const executed = takeover ? label : proposed;\n    trace.push({ t, e, proposed, label, executed, takeover });\n    e += executed;\n  }\n  return { trace, end: e, recovered: Math.abs(e) <= 0.5 };\n}\n\nexport function evaluate(policy, starts, assisted) {\n  const runs = starts.map(e => rollout(policy, e, assisted));\n  return {\n    recovered: runs.filter(r => r.recovered).length,\n    episodes: runs.length,\n    takeovers: runs.flatMap(r => r.trace).filter(r => r.takeover).length,\n    teacherQueries: runs.length * 6,\n    ends: runs.map(r => r.end),\n  };\n}\n\n// Predeclared: two collection rounds at +/-2; other starts never enter training.\nexport function experiment() {\n  let data = demo.map(r => ({ ...r }));\n  const policies = [], training = [];\n  for (let round = 0; round <= 2; round++) {\n    const policy = fit(data);\n    policies.push(policy);\n    training.push({ round, samples: data.length });\n    if (round < 2) {\n      const visited = [-2, 2].flatMap(e => rollout(policy, e).trace);\n      data = data.concat(visited.map(r => ({ e: r.e, label: r.label })));\n    }\n  }\n  const starts = [-2.75, -1.75, 1.75, 2.75];\n  const result = policies.map((policy, i) => ({ ...training[i],\n    autonomous: evaluate(policy, starts, false),\n    assisted: evaluate(policy, starts, true),\n  }));\n  return { policies, data, result };\n}\nconst { policies, result } = experiment();\nconsole.log(JSON.stringify(result, null, 2));\nconsole.log('extraProbe', rollout(policies[2], 0.6).end);\n```\n\n这不是生产移动控制器：未实现碰撞、请求时效、序列记忆和恢复接管的交还流程。最近邻需要扫描全部样本；样本少时适合讲清原理，不应据此推断大型数据上的效率。"
+    },
+    {
+      "heading": "本次实跑：辅助成绩一直相同，自主能力却在变化",
+      "body": "正文代码在 Node.js v26.14.0 实跑。每组四段、每段六步；“接管”只统计辅助组中实际替换了学习器建议的步数。\n\n| 聚合轮次 / 样本数 | 自主恢复 | 辅助恢复 | 辅助接管步数 / 24 | 辅助专家查询 |\n| --- | --- | --- | --- | --- |\n| 0 / 3 | 0 / 4 | 4 / 4 | 10 / 24 | 24 |\n| 1 / 15 | 0 / 4 | 4 / 4 | 4 / 24 | 24 |\n| 2 / 27 | 4 / 4 | 4 / 4 | 0 / 24 | 24 |\n\n只看辅助恢复率，三版完全一样。看接管数，老师逐渐少救场；看自主回放，才能发现第二轮后这四段才真正恢复。零接管仍查询了老师二十四次，不能写成“已经不需要专家计算”。\n\n以起点 +2.75 为例：初版自主保持 2.75；辅助组先后执行三次 −1，落到 −0.25。第一轮策略自主走到 0.75 后停住，仍需老师补一步；第二轮才自行走完。两条轨迹从第一次接管后就不同，不能从辅助日志删去接管行，拼成假想的自主路线。\n\n另验手算轨迹、逐步实际动作、输入隔离和非法参数。保留一个明确失败探针：最终策略从 +0.6 出发仍停在 +0.6，超出 0.5 容差。最近样本是 +0.25、标签为 0，所以这次不会纠正。四个留出起点通过不代表整个连续空间通过；本次没有修改容差来掩盖失败。\n\n这些数字只属于确定性教学实验，不是商业游戏成功率、玩家体验或模型提效结果。"
+    },
+    {
+      "heading": "迁移到 Cocos / Web：训练留在制作侧，运行时只有一个动作入口",
+      "body": "先做测试场景：路线、机器人使用自有色块。制作侧日志至少保存 episodeId、逻辑步编号、模型/观测版本、观测、建议、专家标签、实际动作、控制者及接管原因。采样时刻统一为“状态结算完成、动作执行之前”，不能将下一帧状态误配给上一帧标签。\n\n训练完成后，将已批准样本或策略参数导出为版本化 JSON。[Cocos Creator 3.8 LTS 的 JSON 文档](https://docs.cocos.com/creator/3.8/manual/zh/asset/json.html) 支持导入 JsonAsset 并读取 json。加载时再检查字段、动作表、单位与版本；本文 Node 的训练、打印和评估部分留在工具侧，游戏仅接冻结策略。\n\n用一个控制入口决定本步采用学习器、老师还是降级规则，统一提交给移动组件；两套控制器不能各自改位置。状态机负责接管、稳定后交还和受击停用；碰撞与技能锁仍由正式规则裁定。本例记录“替换动作数”，真实工程还应记录控制权切换次数和接管持续时间，两者不能互相代替。\n\n建议首版端侧低频决策，按固定逻辑步采集，渲染单独插值。缓存模型或样本快照，键含模型及特征版本；不跨状态复用旧动作。模型缺失、观测越界、预算耗尽时走批准的本地规则，并把降级计入辅助运行成绩。\n\n运行成本分别测特征采集、推理与动作应用的 P50/P95、峰值内存和同屏 NPC 总耗时。端侧没有逐动作云 API 费，仍有下载、内存与计算成本；给单步推理和同帧任务数设上限，用真机测量定值，本期不许诺毫秒数。若实验采用云策略，还须计入网络与队列、限制在途请求和费用、拒绝旧逻辑步回包，断网立即本地接管；即时纠偏不应依赖公网救场。\n\nWeb/H5 与小游戏先检查低端设备和切后台；移动、PC/主机复用数据合同，再适配平台执行层。本文未做这些引擎或设备测试；没有下载第三方素材、模型权重，也没有产生云推理账单。"
+    },
+    {
+      "heading": "验收：把系统可用、策略能力和教师投入分成三列",
+      "body": "| 维度 | 记录方法 |\n| --- | --- |\n| 系统表现 | 辅助组的完成、碰撞、恢复时长；明确哪些降级参与了执行 |\n| 策略能力 | 冻结策略在可重置测试环境自主回放；不能从混合日志推算 |\n| 教师投入 | 查询次数、实际替换步数、控制权时长、人工标注分钟数 |\n| 覆盖与失效 | 按起点、速度、地图与扰动分组；保存 0.6 这类失败探针 |\n| 工程成本 | 端侧耗时、负载、内存；若有云调用则另列用量与真实账单 |\n\n正式对照给两组相同起点和外部扰动安排。若游戏随机数会随动作改变抽取顺序，不能只写“种子相同”就宣称逐步可比；保留事件记录并核对扰动。对不可安全放开的状态，先在可重置副本中验证；尚未测得的自主结果就标未知。\n\n可复制给已有助手的日志审阅提示词如下。助手只检查字段与证据，不充当即时纠偏老师：\n\n```text\n请审阅一份 AI 陪练验收报告，不改胜负规则或恢复容差。\n输入包含：模型版本、整局划分、观测、建议动作、专家标签、\n实际动作、控制者、接管原因、逻辑步编号、起终状态。\n分别列出：辅助系统成绩、自主策略成绩、教师查询与接管投入。\n检查专家标签是否被误当执行动作，评估轨迹是否进入训练，\n是否删掉接管片段后声称自主成功，零接管是否仍调用老师。\n缺少自主回放就标“无法判断”，不要从混合轨迹补造结果。\n给出一个最小复查场景，并保留原失败记录和待测项目。\n```"
+    },
+    {
+      "heading": "25 分钟练习：交两条轨迹，不只交一个成功率",
+      "body": "1. 4 分钟：画起点 +2.75 到容差区的过程，手填初版六步的建议、标签与执行。圈出老师真正改变状态的三步。\n2. 6 分钟：运行代码，保留三版两组结果和 0.6 失败探针。解释为什么辅助组一直四局通过，却不能称三版一样好。\n3. 5 分钟：复制一份辅助轨迹，指出第一次接管以后哪些观测不能代表自主运行；用上方提示词审阅，或人工完成并注明。\n4. 7 分钟：有 Cocos 原型就用两个色块分别回放自主与辅助结果，并显示控制者；没有工程则交逐步 JSON 与切换设计，标明未做引擎验证。\n5. 3 分钟：提交真实输出、一个失败状态和下一次独立验收计划。若决定补采 0.6 附近的数据，保留旧结果，再准备新的留出场景。\n\n四项正式来源于 2026-12-15（Asia/Shanghai）联网检索并打开：AISTATS 2011 论文摘要、imitation stable 算法与 API 文档、Cocos 3.8 LTS 手册。可直接采用的是日志与验收方法；大型神经策略和线上自动交还控制权仍需单独验证。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "Ross、Gordon、Bagnell：DAgger 论文（AISTATS 2011；核验摘要，2026-12-15）",
+      "url": "https://proceedings.mlr.press/v15/ross11a.html"
+    },
+    {
+      "title": "imitation：DAgger 数据聚合方法（stable 滚动文档，2026-12-15 核验）",
+      "url": "https://imitation.readthedocs.io/en/stable/algorithms/dagger.html"
+    },
+    {
+      "title": "imitation：DAgger API，专家标签与实际控制（stable 滚动文档，2026-12-15 核验）",
+      "url": "https://imitation.readthedocs.io/en/stable/_api/imitation.algorithms.dagger.html"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS：JSON 资源与 JsonAsset（2026-12-15 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/zh/asset/json.html"
+    }
+  ]
+}
