@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-16",
+  "title": "让 AI 预加载下一关：命中率高，玩家等待未必更少",
+  "summary": "预测七成命中，切换却比三成命中的方案更慢？用实际拟合的转移概率和预算选择实验，区分猜中目标、减少等待与多下资源；附 Guess.js 公开案例、Cocos/Web 接入、可复制提示词和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法 / 原创统计学习与预取模拟",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5、小游戏与移动游戏；PC/主机可迁移资源流送的验收方法；Node.js v26.14.0 实跑",
+  "tags": [
+    "performance",
+    "development",
+    "testing"
+  ],
+  "sections": [
+    {
+      "heading": "场景：下一关猜对了，切换还是卡",
+      "body": "一款大厅式冒险游戏，玩家离开营地后进入竞技场、洞穴或高塔。团队用历史去向训练预测表，在空闲时提前下载候选资源。竞技场最常被选中，于是每次都预取它，日志显示命中率很高，玩家却仍抱怨偶尔进入洞穴要等很久。\n\n**预测概率回答“会去哪”，加载策略还要回答“提前做这件事能省多少等待”。** 常去的场景可能主要卡在初始化，提前下载帮忙有限；不常去的场景可能恰好受下载制约。\n\n本期 AI 是从转移计数拟合概率的统计学习基线：这里只学习“从营地出发”的一行转移分布，可视为一阶马尔可夫模型的简化。它不是生成式模型、神经网络或强化学习。预算内选子集是确定性优化；状态机负责空闲、预取与正式加载，程序化关卡仍应先确定资源依赖。场景、数据、代码与提示词均为原创，没有真实玩家数据或引擎性能实测。"
+    },
+    {
+      "heading": "公开案例：借鉴 Guess.js 的预测思路，保留 Cocos 的加载合同",
+      "body": "[web.dev 的 Guess.js 介绍](https://web.dev/articles/predictive-prefetching) 展示了从导航统计建立预测、再映射到待下载代码块的流程，并根据连接情况选择预取内容。这篇文章更新于 2019-07-08，引用的是长期方法，不是今日新品消息。\n\n[原作者仓库](https://github.com/guess-js/guess) 的 master README 仍标注 alpha，包含 Webpack 与静态站点的实现路线。本期不安装其旧分析服务集成，也不声称它兼容当前 Cocos 构建；可迁移的是“用实际去向更新预测，再让预算控制请求”的分工。\n\n[Cocos Creator 3.8 LTS 的加载文档](https://docs.cocos.com/creator/3.8/manual/en/asset/preload-load.html) 明确：preload 只下载，不解析或初始化；之后仍需正常 load 完成资源加载。因此预加载成功不能记成“下一关已可玩”。正常加载可以复用已下载内容，也不必等预加载回调才开始。本文不把网页的 link prefetch 与引擎 preload 当作同一个 API。"
+    },
+    {
+      "heading": "先定实验：相同预算，比较不同目标",
+      "body": "三个目标各有独立资源组，大小按实际新增下载量计，互不共享。每次仅考察下一次切换，预取预算为 4 MiB；假设所选组都已在玩家选择前下载完成，期间不挤占当前玩法，不发生失败、过期或淘汰。MiB 是传输量，不代表解析后的内存。\n\n| 目标 | 训练转移次数 | 新增下载量 | 未预取等待 | 完成预取后等待 |\n| --- | --- | --- | --- | --- |\n| arena：竞技场 | 60 | 4 MiB | 400 ms | 350 ms |\n| cave：洞穴 | 25 | 2 MiB | 1200 ms | 200 ms |\n| tower：高塔 | 15 | 2 MiB | 1000 ms | 200 ms |\n\n**整张表都是手工构造，毫秒数不是测速结果。** 两列等待均指玩家确认到可交互的完整间隔；预取只改变其中可提前完成的部分，不设成零。不同资源的等待不按统一带宽换算，表中也没有模拟具体网络。\n\nfit 用次数除以总数，得到 0.60、0.25、0.15。命中目标最大化所选概率之和，会选竞技场；省时目标最大化 Σ 概率×（未预取等待−完成预取后等待），会选洞穴与高塔：训练期预计节省 250+120=370 ms，大于竞技场的 30 ms。穷举八个子集后取最优，不依赖“分数除体积”贪心近似。\n\n先冻结两种选择，再用另一组手写去向 70/20/10 验收；验收计数不能回流选策略。真实项目应按会话及时间留出数据，新关卡、未知来源或样本不足时使用批准的固定策略，或不做推测下载；不要把未见过当成永远不会访问。"
+    },
+    {
+      "heading": "可运行代码：学习概率，再按预算选择",
+      "body": "保存为 prefetch-budget.mjs，执行 node prefetch-budget.mjs，无额外依赖。资源表和 ID 顺序固定；相同目标值优先更少下载量，再保留较早枚举的子集。空训练不预取，空验收返回 null。\n\n```javascript\n/** Original synthetic experiment: learned transition frequencies + budgeted selection. */\nexport const assets = [\n  { id: 'arena', mib: 4, coldMs: 400, warmMs: 350 },\n  { id: 'cave',  mib: 2, coldMs: 1200, warmMs: 200 },\n  { id: 'tower', mib: 2, coldMs: 1000, warmMs: 200 },\n];\nexport function fit(counts) {\n  if (!Array.isArray(counts) || counts.length !== assets.length ||\n      counts.some(n => !Number.isSafeInteger(n) || n < 0))\n    throw Error('Invalid counts');\n  const total = counts.reduce((s, n) => s + n, 0);\n  if (!Number.isSafeInteger(total)) throw Error('Count overflow');\n  return total ? counts.map(n => n / total) : null;\n}\n\n// Exhaust all eight subsets; this is optimization, not learned behavior.\nexport function choose(p, budgetMiB, objective) {\n  if (!Number.isFinite(budgetMiB) || budgetMiB < 0 ||\n      !['hit', 'saved'].includes(objective)) throw Error('Invalid policy');\n  if (p === null) return []; // No observations: no speculative download.\n  if (!Array.isArray(p) || p.length !== assets.length ||\n      p.some(x => !Number.isFinite(x) || x < 0 || x > 1) ||\n      Math.abs(p.reduce((s, x) => s + x, 0) - 1) > 1e-9)\n    throw Error('Invalid probabilities');\n  let best = { ids: [], value: 0, mib: 0 };\n  for (let mask = 1; mask < 2 ** assets.length; mask++) {\n    const selected = assets.filter((_, i) => mask & (1 << i));\n    const mib = selected.reduce((s, a) => s + a.mib, 0);\n    if (mib > budgetMiB) continue;\n    const value = assets.reduce((s, a, i) => s + ((mask & (1 << i)) ?\n      p[i] * (objective === 'hit' ? 1 : a.coldMs - a.warmMs) : 0), 0);\n    if (value > best.value ||\n        (value === best.value && mib < best.mib))\n      best = { ids: selected.map(a => a.id), value, mib };\n  }\n  return best.ids; // Further ties keep the first subset in this fixed ID order.\n}\n\n// Every selected resource is complete before the next transition.\nexport function audit(ids, counts) {\n  const p = fit(counts);\n  if (!Array.isArray(ids) || new Set(ids).size !== ids.length ||\n      ids.some(id => !assets.some(a => a.id === id))) throw Error('Invalid IDs');\n  if (p === null) return null; // Empty evaluation is unknown, not zero latency.\n  const has = id => ids.includes(id);\n  const prefetchMiB = assets.reduce((s, a) => s + (has(a.id) ? a.mib : 0), 0);\n  const hitRate = assets.reduce((s, a, i) => s + (has(a.id) ? p[i] : 0), 0);\n  const meanWaitMs = assets.reduce((s, a, i) =>\n    s + p[i] * (has(a.id) ? a.warmMs : a.coldMs), 0);\n  const usedMiB = assets.reduce((s, a, i) =>\n    s + (has(a.id) ? p[i] * a.mib : 0), 0);\n  return { ids: [...ids], hitRate, meanWaitMs, prefetchMiB,\n    unusedThisTransitionMiB: prefetchMiB - usedMiB };\n}\n\nexport const learned = fit([60, 25, 15]); // Synthetic training counts from one lobby.\nexport const policies = { none: [], hit: choose(learned, 4, 'hit'),\n  saved: choose(learned, 4, 'saved') };\nfor (const [policy, ids] of Object.entries(policies))\n  console.log(JSON.stringify({ policy, ...audit(ids, [70, 20, 10]) }));\n```\n\n此代码只计算教学策略，没有发起下载。它假定整组就绪，不处理半下载、共享依赖、未来多次复用或网络竞争；不能直接当生产加载调度器。"
+    },
+    {
+      "heading": "本次实跑：命中更多，也可能省得更少",
+      "body": "正文代码在 Node.js v26.14.0 实际运行。每种策略回放同样的 100 次合成切换，结果如下；比例与小数作显示舍入。\n\n| 策略 | 预取目标 | 命中率 | 平均等待 | 每次预取 | 本次切换未用预取量均值 |\n| --- | --- | --- | --- | --- | --- |\n| 不预取 | 无 | 0% | 620 ms | 0 MiB | 0 MiB |\n| 最大化命中 | 竞技场 | 70% | 585 ms | 4 MiB | 1.2 MiB |\n| 最大化预计省时 | 洞穴＋高塔 | 30% | 340 ms | 4 MiB | 3.4 MiB |\n\n竞技场方案平均只节省 0.7×50=35 ms。洞穴与高塔方案平均节省 0.2×1000+0.1×800=280 ms，但每次虽下载了两组，下一次只会用其中一组或都不用。未用量只针对下一次切换，不能说这些文件永远浪费；后续留在缓存的价值本实验未计算。\n\n这也不是“省时方案全面更好”：它用了更多本次无用流量。若产品限制流量，应另设未用量约束或明确代价权重，不能只优化平均等待。若当前战斗被下载拖慢，或玩家提前离开营地，表内假设失效，必须重新测量。\n\n另以逐条展开的 300 次转移交叉核算均值，对三个概率分布、七种预算和两个目标共 42 组验证可行子集最优值，11 项非法输入及空数据、输入不变检查通过。证明的是这份算术模型；未运行 Guess.js、Cocos 或真机，也未证明实际游戏会减少 280 ms。"
+    },
+    {
+      "heading": "接入 Cocos / Web：让模型建议，让加载器掌控资源",
+      "body": "1. 制作侧收集 currentScene、nextScene、内容版本和设备/网络分组。只用选择前已知信息预测；在批准的采集范围内记录最少字段。先保留“不预取”和“固定最常去目标”两个基线，线性流程直接用规则即可。\n2. 在相同构建、设备和缓存初态下，分别测未预取、完整预取后的确认到可交互间隔。再测提前窗口不足时的部分完成情况。记录下载、解析、初始化和首个可交互帧，不能用请求结束冒充玩家可玩。\n3. 将审核后的概率表、资源映射和预算随版本交付。进入营地后端侧查表，在允许的空闲窗口提交候选；先过滤已缓存、不可进入和不存在的内容。共享依赖按唯一资源计算新增字节，本文按整组相加的模型需要相应改造。\n4. 首版可对已加载 bundle 中的资源使用 bundle.preload，真正使用时再 bundle.load；场景同样区分 preloadScene 与正常加载/切换。建立一个加载协调器去重请求，记录计划、开始、完成、实际使用；预测不能直接改变玩家去向，也不能执行业务请求。\n5. 玩家确认后正式加载取得优先权；停止追加无关预取。已在途的请求是否可取消、取消是否省下流量，要按平台验证，不能把“忽略回调”写成“已取消下载”。失败走正常加载与加载界面，不阻止进入未预测场景。\n\n[Cocos 3.8 下载器文档](https://docs.cocos.com/creator/3.8/manual/en/asset/downloader-parser.html) 提供下载优先级、maxConcurrency 与 maxRequestsPerFrame，并将预取设为较低优先级。它们控制排队和发起量，不保证在途请求不占带宽。本期不建议照抄某个并发数字；用目标设备上的当前玩法帧耗时和正式加载等待确定上限。"
+    },
+    {
+      "heading": "上线验收：查表很便宜，不代表推测下载免费",
+      "body": "首版学习在制作/分析侧，运行时端侧查小表，没有逐次云推理费与云请求等待，仍有表加载、资源下载、缓存和 CPU/GPU 成本。记录查询耗时、预取并发、总字节、峰值内存和当前场景 P95 帧耗时；性能上限由实测定，本期没有毫秒级查表承诺。\n\n缓存键至少包含内容哈希、资源变体与平台；预测表另带模型/统计版本。语言或画质切换后重算资源映射。缓存下载文件、解析资产和 GPU 对象是不同层，不用一个 4 MiB 参数兼管全部；淘汰时尊重使用中资源的引用关系。网络弱、用户关闭预取、预算不足或模型缺失时降级为按需加载。\n\n| 验收面 | 应保留的指标 |\n| --- | --- |\n| 预测 | 按场景/版本分组的留出命中率、概率偏差与样本量 |\n| 体验 | 确认到可交互的 P50/P95、当前玩法帧耗时、加载失败率 |\n| 代价 | 额外传输、未用预取量、内存峰值、CDN 实际账单 |\n| 时机 | 实际使用前完整就绪比例、半完成与淘汰数量 |\n\n本实验只有离散的模拟等待，没有真实时延分布，不能由平均值推出 P95。最终用冻结策略做同条件对照，同时报告当前场景是否受影响；不要只展示命中的那些切换。\n\n小游戏与 H5 优先核对平台缓存、包体和移动网络；移动原生还要测后台/前台切换。PC/主机可迁移预测与预算方法，但常见瓶颈可能变成磁盘读取、解压和显存上传，必须重建成本表。本期不使用第三方素材，也不生成资产。"
+    },
+    {
+      "heading": "25 分钟练习：交两种选择，也交一项代价",
+      "body": "1. 4 分钟：画营地到三个目标的转移，手算训练概率与竞技场的 50 ms 可省部分。明确你要减少等待还是减少流量。\n2. 6 分钟：运行代码，保存三行输出；手算 585、340 与 3.4。只改验收计数，确认两种已冻结选择没有跟着变。\n3. 5 分钟：把预算改为 2 MiB，比较可行集合；再将训练全置零，确认没有推测下载。用下方提示词审阅，或人工检查并注明。\n4. 7 分钟：有工程就记录一个自有资源从 preload 完成到正式可用的过程，保留构建/设备/缓存条件。没有工程则画加载时间线，把初始化和在途竞争列为待测，不冒充引擎验证。\n5. 3 分钟：提交输出、一个假设失效情景和一条降级路径。若暂时没有可靠成本表，先运行固定基线采样。\n\n```text\n请审阅我的游戏预测预加载计划，不修改玩家选择和正式加载流程。\n输入包含：训练转移计数、独立验收计数、资源版本、下载量、\n未预取/完成预取后的可交互等待、预取预算。\n先区分预测概率、选择目标和实际就绪；列出成本表的测量条件。\n检查是否泄漏验收数据、重复计算共享资源、把 preload 当初始化完成。\n分别报告命中率、平均等待和本次未用下载量；未知的 P95 不要估造。\n给出弱网、提前切换与缓存淘汰的反例，及按需加载的降级步骤。\n```\n\n四项正式来源于 2026-12-16（Asia/Shanghai）联网检索并打开。Cocos 为 3.8 LTS 文档；Guess.js 为既有公开案例，未验证当前依赖组合。正文代码与实跑文件一致，提示词为原创审阅模板。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "web.dev — Faster web navigation with predictive prefetching（2019-07-08；2026-12-16 核验）",
+      "url": "https://web.dev/articles/predictive-prefetching"
+    },
+    {
+      "title": "Guess.js 原作者仓库 — master README / alpha（2026-12-16 核验；未安装）",
+      "url": "https://github.com/guess-js/guess"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS — Loading and Preloading（2026-12-16 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/en/asset/preload-load.html"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS — Download and Parse（2026-12-16 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/en/asset/downloader-parser.html"
+    }
+  ]
+}
