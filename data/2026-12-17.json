@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-17",
+  "tags": [
+    "frontier",
+    "testing",
+    "design"
+  ],
+  "title": "世界模型替 NPC 试招：三个模型都同意，也可能一起错",
+  "summary": "三个预测模型意见一致，NPC 却选中了会打滑的蓄力动作。用实际拟合的小实验，分清模型分歧、数据覆盖和真实收益；附 PETS 公开研究案例、Cocos/Web 接入、审阅提示词和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用验收方法 / 原创简化实验 / PETS 研究案例",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5 与小游戏；移动及 PC/主机可迁移验收流程",
+  "sections": [
+    {
+      "heading": "场景：三位“预测员”都说蓄得越满越远",
+      "body": "一款蓄力冲刺小游戏，让 NPC 在行动前预测前进距离，再选择收益最大的动作。测试员只录过低到中等蓄力的数据。三个模型都学到“力度翻倍，距离翻倍”，规划器于是选最大力度；真正执行时却触发打滑，回到起点。\n\n团队加上惩罚：模型意见越不一致，分数扣得越多。问题仍在，因为三个模型一起错，根本没有分歧。**模型彼此同意，只说明它们的输出接近，不能证明训练没有遗漏关键情形。**\n\n本期 AI 是通过监督回归学习动作到下一状态的简化动力学模型。固定初始状态后，只保留动作这一输入；它是世界模型的极小切片，不生成画面。枚举候选属于搜索，状态机负责蓄力与冲刺，行为树可处理失败后的恢复；这些确定性部分本身不是机器学习。下面没有强化学习策略更新，也不涉及生成式素材。\n\n场景、数据、代码和提示词均为原创。规则这么小时，直接调用确定性模拟通常更可靠；本例的用途是检查复杂模型的验收思路。"
+    },
+    {
+      "heading": "公开研究案例：PETS 为什么把不确定性带进规划",
+      "body": "[PETS 论文](https://arxiv.org/abs/1805.12114) 将考虑不确定性的神经动力学模型与采样式不确定性传播结合，用于基于模型的强化学习。本次核验的是 arXiv v2，修订于 2018-11-02；这是既有研究，不是今日发布，也没有在本次复现论文效果。\n\n[原作者实验仓库](https://github.com/kchua/handful-of-trials) 提供对应代码，master README 的实验环境要求仍写 MuJoCo 1.31。它不是可直接装进 Cocos 的游戏插件；旧环境说明也不代表今天所有依赖仍按原方法部署。本期不安装该环境，不引用性能提升倍数。\n\n可迁移的方向是：规划除了看预测收益，还应处理预测的不确定性。下面刻意用三个确定性线性回归器展示一个盲区：数据子集不同，模型仍共享同一种函数形式和同一段未覆盖区域。它们的标准差不是校准后的置信区间；“均值减惩罚”的一步选择也不是 PETS 算法。\n\n环境本身的随机变化，与缺数据、模型选错造成的知识不足，还要分别记录。本例环境完全确定，没有随机噪声；因此不能拿结果评价概率模型对随机性的处理能力。"
+    },
+    {
+      "heading": "先定合同：合法范围、采集范围、验证范围分开写",
+      "body": "每次从静止、位置零、同一地面出发，执行一次动作后重置。动作 a 的合法范围为 [0,2]，单位是归一化蓄力；结算位置 y 也是归一化量，本例奖励就等于 y。教学环境规定：a≤1 时 y=a；a>1 时 y=2−a，表示过度蓄力后打滑。这是手写规则，不是物理实测。\n\n1. 采集五条训练数据：a=0、0.25、0.5、0.75、1，对应 y 相同。分别取前、中、后三个连续样本，独立拟合三条最小二乘直线。它们不是独立采集的数据，也不是随机 bootstrap。\n2. 冻结模型，候选固定为 0、0.5、1、1.5、2。比较只看均值、均值减10倍标准差，以及在 [0,1] 内使用同样评分三种方案。惩罚10只是教学参数，没有调优依据。\n3. [0,1] 边界在看验收结果之前由采集范围提出，用作待验证的保守门槛。另取四个未训练的区间内点，以及四个区间外点核对误差；不把探针回流本次拟合或选参。\n4. 规划函数只能读模型、候选和边界。实际结算函数用于采集训练样本及事后验收，不能偷偷用于候选打分，否则就不是在检验模型规划了。\n\n**1.5 和 2 在玩法上都合法，只是没有训练证据。** 范围门槛是在限制模型的使用条件，不是修改游戏规则。更重要的是，最小值到最大值之间也可能有数据空洞；本例没有证明“区间内一定可靠”。真实游戏还要联合检查速度、地形、角色配置等状态，不能只限制一个动作数值。"
+    },
+    {
+      "heading": "可运行实验：真的拟合，再让规划器选择",
+      "body": "保存为 ensemble.mjs，运行 node ensemble.mjs，无额外依赖。fitLine 从样本拟合斜率和截距；predict 的 sd 用成员数作分母，表示这组模型输出的离散程度。选择同分时优先更小动作，没有符合范围的候选就返回 null。\n\n```js\nimport assert from 'node:assert/strict';\n\nexport function fitLine(rows) {\n  assert(Array.isArray(rows) && rows.length >= 2);\n  assert(rows.every(r => Array.isArray(r) && r.length === 2 && r.every(Number.isFinite)));\n  const n = rows.length;\n  const mx = rows.reduce((s, r) => s + r[0], 0) / n;\n  const my = rows.reduce((s, r) => s + r[1], 0) / n;\n  const xx = rows.reduce((s, r) => s + (r[0] - mx) ** 2, 0);\n  assert(xx > 0 && Number.isFinite(xx), 'need distinct inputs');\n  const k = rows.reduce((s, r) => s + (r[0] - mx) * (r[1] - my), 0) / xx;\n  const b = my - k * mx;\n  assert(Number.isFinite(k) && Number.isFinite(b));\n  return Object.freeze({ k, b });\n}\n\nexport function predict(models, a) {\n  assert(Number.isFinite(a) && models.length >= 2);\n  assert(models.every(m => Number.isFinite(m.k) && Number.isFinite(m.b)));\n  const ys = models.map(m => m.k * a + m.b);\n  assert(ys.every(Number.isFinite));\n  const mean = ys.reduce((s, y) => s + y, 0) / ys.length;\n  const sd = Math.sqrt(ys.reduce((s, y) => s + (y - mean) ** 2, 0) / ys.length);\n  assert(Number.isFinite(mean) && Number.isFinite(sd));\n  return { mean, sd };\n}\n\nexport function choose(models, actions, penalty, bounds = null) {\n  assert(Array.isArray(actions) && actions.every(a => Number.isFinite(a) && a >= 0 && a <= 2));\n  assert(Number.isFinite(penalty) && penalty >= 0);\n  if (bounds !== null) {\n    assert(Array.isArray(bounds) && bounds.length === 2 && bounds.every(Number.isFinite));\n    assert(bounds[0] <= bounds[1]);\n  }\n  let best = null;\n  for (const a of [...actions].sort((x, y) => x - y)) {\n    if (bounds && (a < bounds[0] || a > bounds[1])) continue;\n    const { mean, sd } = predict(models, a);\n    const score = mean - penalty * sd;\n    assert(Number.isFinite(score));\n    if (best === null || score > best.score) best = { a, mean, sd, score };\n  }\n  return best;\n}\n\n// Original teaching environment: fixed initial state, one action, then reset.\nexport function actual(a) {\n  assert(Number.isFinite(a) && a >= 0 && a <= 2);\n  return a <= 1 ? a : 2 - a;\n}\nexport const train = [0, 0.25, 0.5, 0.75, 1].map(a => [a, actual(a)]);\nexport const models = [train.slice(0, 3), train.slice(1, 4), train.slice(2, 5)].map(fitLine);\nexport const bounds = [Math.min(...train.map(r => r[0])), Math.max(...train.map(r => r[0]))];\nexport const actions = [0, 0.5, 1, 1.5, 2];\nfor (const [name, penalty, limit] of [\n  ['mean', 0, null], ['penalty', 10, null], ['bounded', 10, bounds]\n]) {\n  const p = choose(models, actions, penalty, limit);\n  console.log(JSON.stringify({ name, ...p, actual: actual(p.a), optimism: p.mean - actual(p.a) }));\n}\nfor (const [group, probes] of [\n  ['inside', [0.125, 0.375, 0.625, 0.875]], ['outside', [1.25, 1.5, 1.75, 2]]\n]) {\n  const mae = probes.reduce((s, a) => s + Math.abs(predict(models, a).mean - actual(a)), 0) / probes.length;\n  console.log(JSON.stringify({ group, mae, maxDisagreement: Math.max(...probes.map(a => predict(models, a).sd)) }));\n}\n```\n\n代码只适用于本例的小数组和固定初始状态，不是生产模型服务。标准差为零时，任何有限惩罚乘上它仍是零；多复制几份相同模型也不会凭空产生新证据。"
+    },
+    {
+      "heading": "本次实跑：平均误差与被选动作，要分别看",
+      "body": "正文代码在 Node.js v26.14.0 实际执行。三个回归器均得到 k=1、b=0。结果如下，所有数字都是这个原创规则环境的输出：\n\n| 方案 | 选择 a | 预测均值 | 模型标准差 | 实际收益 | 乐观偏差：预测−实际 |\n| --- | --- | --- | --- | --- | --- |\n| 只看均值 | 2 | 2 | 0 | 0 | 2 |\n| 减10倍分歧 | 2 | 2 | 0 | 0 | 2 |\n| 另限 [0,1] | 1 | 1 | 0 | 1 | 0 |\n\n四个区间内探针 0.125、0.375、0.625、0.875 的 MAE 为0；区间外 1.25、1.5、1.75、2 的 MAE 为1.25。八处模型分歧都是0。模型在熟悉区域表现很好，并没有阻止搜索选中外推最乐观、实际最差的那个候选。\n\n将惩罚依次改为0、1、10、100、10000，不限范围仍选2。另用12组已知直线核对拟合，检查非零分歧确实能改变选择、边界包含、空候选、输入顺序与数据隔离，以及11项非法输入，均通过。这里只验证算术与反例，没有测量神经模型、游戏引擎、玩家体验或训练效率。\n\n范围门槛在本例恰好保留了最优候选，不代表一般情况下不会损失收益。若真正好动作在区间外，它会主动放弃；若区间内藏有未采到的陷阱，它也可能放行错误动作。下一步是在可重置测试环境补覆盖、修正模型形式，再用新留出集验收，不是把惩罚继续调大直到旧测试通过。"
+    },
+    {
+      "heading": "迁移到 Cocos / Web：先做旁路预测，再决定是否接管",
+      "body": "1. 在测试场景固定起点、地形、规则版本和逻辑步长，收集 state、action、nextState、reward、episodeId。碰撞和奖励仍由原游戏逻辑结算；预测的位置不能直接写成权威位置。\n2. 制作侧训练并冻结模型，记录训练数据范围、观测/动作定义和已验证条件。按整局与地图留出验证，特别加入最大力度、速度变化、边缘地形等探针。复杂状态里的覆盖必须看组合，不能用各字段最小/最大值的盒子代替。\n3. 首版只旁路预测：玩家或既有规则执行动作，模型记录预测；随后再在可重置环境测试规划器真正会选的动作。普通回放误差与“搜索选中动作的误差”分别统计，避免被大量容易样本冲淡。\n4. 只有通过条件的建议进入原动作入口；范围不足、模型失败或无候选时，交还批准的规则控制器。待机是否合适也由当前状态决定，不能把 null 当成动作0。\n\n[Cocos Creator 3.8 LTS 的 JSON 资源文档](https://docs.cocos.com/creator/3.8/manual/zh/asset/json.html) 支持把 JSON 导入为 JsonAsset，并通过 json 读取。可将模型系数、观测版本和已验证条件打成一份版本化配置，客户端加载后校验，再交给纯逻辑模块。JsonAsset 负责承载数据，不会替你验证模型。\n\n小游戏和 H5 先用自有色块做两条记录：预测轨迹与真实轨迹。移动端复测切后台和低端设备；PC/主机可迁移同一日志、覆盖与回退流程，模型后端另适配。本文没有运行 Cocos 或目标设备，不承诺原 Python 研究代码能直接跨平台运行。"
+    },
+    {
+      "heading": "运行预算与评估：三个模型，需要三份工作量",
+      "body": "本例训练和验证都在开发机，端侧只算少量系数，没有逐次云推理费用。正式使用神经模型集成时，候选数×预测步数×模型数会扩大工作量；是否能批处理、并行及提前停止要实测，不能由这个线性示例推算手机帧耗时。\n\n运行时优先低频决策，状态机完成后续动作，不在每个渲染帧重新完整规划。测冷启动、主线程耗时、快照到采用建议的 P50/P95、峰值内存与同屏 NPC 总负载；限制候选、视野长度、并发和重试，具体上限由玩法与设备测量决定。异步结果带请求编号和状态版本，过期后丢弃。\n\n缓存模型权重和初始化会话，键含模型与规则版本。若缓存预测，键还要覆盖完整输入状态、动作及时间步长；同样力度在不同速度上不能复用。云端部署另计网络、排队、请求或算力费用，设置每局预算与截止时间；超时回退本地规则，不让角色等待云端才能受击。本文没有延迟、账单或性能提升实测。\n\n| 验收面 | 至少保留什么 |\n| --- | --- |\n| 预测质量 | 范围内外、不同状态组的 MAE；多步模型另报展开误差 |\n| 选择质量 | 被选动作的预测−实测差、实际任务结果、与规则基线差异 |\n| 不确定性 | 低分歧却大误差的样本；分歧阈值的误放行与误拒绝 |\n| 覆盖代价 | 被拒绝比例、回退结果、被放弃的好动作与新增数据量 |\n| 运行代价 | 端到端延迟、峰值负载、缓存命中、失败和实际费用 |\n\n同一测试集不能既反复调门槛，又充当最终验收集。扩大训练范围也可能需要换模型：单条直线无法准确表达本例整个折返函数。本期不交付第三方资产或模型权重，公开研究仅作方法参考。"
+    },
+    {
+      "heading": "25 分钟练习：交一份一致但错误的证据",
+      "body": "1. 4分钟：画 y=a 与 a>1 后的折返段；标出合法范围、训练范围和五个候选。解释为什么“合法”不代表“模型见过”。\n2. 6分钟：运行代码，保留五行输出，手算区间外四个误差0.5、1、1.5、2及其均值1.25。把惩罚改为100，核对选择有没有变化。\n3. 5分钟：加入一个待测情形，例如初速度不为零，或区间中间存在窄陷阱。说明为什么仅看动作上下限不足；可用下方提示词让已有助手审阅，或人工填写并注明。\n4. 7分钟：有 Cocos 工程就做固定起点的一次冲刺采样，记录动作、预测和实际位置；无工程则提交状态—动作表，把真实物理、设备负载标为未验证。\n5. 3分钟：交模型参数、原始输出、一个失败反例和无候选时的回退。不要只交“模型分歧=0”的截图。\n\n```text\n你是游戏模型验收助手。请审阅下列预测与执行记录，不替我编造新测试结果。\n固定状态：静止起步、同一地面、单次蓄力后重置。\n训练动作：0、0.25、0.5、0.75、1；三个线性模型都拟合为 y=a。\n候选动作：0、0.5、1、1.5、2；评分为预测均值减10倍模型间标准差。\n留出探针：范围内MAE=0，范围外MAE=1.25；所有探针模型分歧均为0。\n请输出：\n1. 解释为什么提高分歧惩罚未必能改变本例选择。\n2. 列出训练覆盖、模型正确性、动作合法性三种不同证据。\n3. 设计一个速度变化或区间内缺样的反例，标注“待运行”。\n4. 给出日志字段、拒绝后回退和扩大验证范围的验收条件。\n不得把零分歧写成成功概率100%，不得把本例叫作PETS复现。\n```\n\n三项正式来源于2026-12-17（Asia/Shanghai）联网检索并打开：PETS 论文 v2 摘要与版本记录、原作者仓库 master README、Cocos 3.8 LTS 文档。实验与审阅提示词为原创；实际拟合线性模型，未训练神经网络或复现 PETS。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "Chua 等：PETS 论文（arXiv v2，2018-11-02；2026-12-17 核验摘要）",
+      "url": "https://arxiv.org/abs/1805.12114"
+    },
+    {
+      "title": "PETS 原作者实验代码（master README；旧环境 MuJoCo 1.31；2026-12-17 核验）",
+      "url": "https://github.com/kchua/handful-of-trials"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS：JSON 资源与 JsonAsset（2026-12-17 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/zh/asset/json.html"
+    }
+  ]
+}
