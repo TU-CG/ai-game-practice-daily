@@ -1,0 +1,64 @@
+{
+  "date": "2026-12-19",
+  "tags": [
+    "development",
+    "testing"
+  ],
+  "title": "让 AI 升级游戏存档：格式合法，也不能把道具迁没了",
+  "summary": "旧背包里两组药水，升级后只剩最后一组，JSON 校验却照样通过。用可运行的迁移实验守住数量、版本和原始记录；附 Ajv 工具案例、Cocos/Web 接入、可复制提示词与 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法 · 原创迁移实验",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5、小游戏；移动与 PC/主机可迁移数据合同，存储层需分别适配",
+  "sections": [
+    {
+      "heading": "场景：升级后还能读档，五瓶药水却变成三瓶",
+      "body": "一款单机冒险小游戏升级背包格式：旧版用数组保存道具行，新版改为按道具 ID 查询的对象。开发者让 AI 写转换函数，候选采用 Object.fromEntries，把数组变成对象。旧存档先有两瓶药水，后有三瓶同类药水；转换后同名键被后项覆盖，只剩三瓶。\n\n结果仍是合法 JSON，也符合“数量是正整数”的新格式。**新存档自身合法，不等于它保留了旧存档的游戏含义。** 本期要同时检查结构与迁移前后的关系。\n\n这里的 AI 是制作期生成式编程助手：根据版本合同起草转换、反例和说明；运行时交付的是经审核的确定性函数。版本分派与启动状态机不是机器学习，也没有强化学习或在线生成玩家资产。场景、存档、代码及提示词为原创教学示例；本次运行的是下面的程序，没有测试另一款模型的编程能力。"
+    },
+    {
+      "heading": "公开工具案例：Ajv 验结构，业务规则验数量",
+      "body": "[JSON Schema 对象文档](https://json-schema.org/understanding-json-schema/reference/object) 说明，properties 描述字段，required 决定必填，additionalProperties 可以限制额外字段。只写 properties，并不会自动要求所有字段出现。结构合同应明确版本、字段、类型与范围。\n\n[Ajv 官方指南](https://ajv.js.org/guide/modifying-data.html) 列出三类会修改数据的选项：removeAdditional 删除额外属性，useDefaults 补默认值，coerceTypes 转换类型；这种修改属于非标准扩展，可能受校验顺序影响。\n\n本例采用的工程做法是：输入先按旧版合同只读校验，显式转换到独立候选，再按新版合同校验；最后比较金币和各道具总量。若实际选用 Ajv，明确关闭上述三项，不让“校验”顺便修理存档。未知字段先报告并保留原文，不删除后继续成功；缺金币也不能自动补零。\n\nAjv 是普通校验工具，不是 AI 模型。它可接在 AI 草拟代码的验收流程里，但不会替团队决定两行药水是否应该相加。本期核验的是 2026-12-19 的官方滚动指南，未安装 Ajv，也不声称最新包版本；项目采用时锁定包版本与 JSON Schema 方言。下面用小型手写检查保持示例无依赖。"
+    },
+    {
+      "heading": "先给 AI 一份迁移合同，再要求输出代码",
+      "body": "本例只讨论两个可堆叠道具 ID：potion 与 key。旧版有 version、coins、bag；每行只有 id 和 count。新版有 version、coins、items；同类道具合并数量，金币不变，空背包对应空对象。\n\n1. **先确认语义。** 同 ID 的多行在本例代表可相加的数量；如果每件装备还有耐久、绑定、随机词条或实例 ID，这种合并会丢信息，应重新设计目标结构，不能套用本函数。\n2. **区分格式与玩法调整。** 本次只改表示方式，不扣道具、不送补偿、不套新背包容量。教学上限为金币及每种道具最多一百万，旧包最多一千行；合并超过上限就拒绝，不能截断成上限并宣布迁移成功。\n3. **每个版本单独识别。** version=1 才走合并；version=2 验证后输出等价副本；遇到未来版本、未知字段或损坏文本，保留原记录并交恢复流程。不能把它们当作“新玩家，没有存档”。\n4. **迁移不读写磁盘。** 纯函数只接受文本、返回候选文本。另一个经过平台验收的存储层决定何时写入；升级失败不能调用清档或默认新建角色。\n5. **先留独立预期。** 人工写出药水 2+3=5、金币仍为20，再让助手生成测试。不要把转换函数的输出抄回测试当答案。保留至少一份未交给助手起草时使用的历史格式样本，作为额外验收。"
+    },
+    {
+      "heading": "可运行实验：把覆盖错误与正确合并放在一起",
+      "body": "保存为 save-migration.mjs，执行 node save-migration.mjs，无额外依赖。输入限定为普通 JSON 存档；代码不包含持久化、联网或模型调用。Object.hasOwn 在目标运行环境的支持情况需单独确认，迁移到旧环境时使用等价的自有属性检查。\n\n```js\nconst LIMIT = 1_000_000;\nconst IDS = [\"potion\", \"key\"];\nconst requireThat = (ok, message) => {\n  if (!ok) throw new Error(message);\n};\nconst isObject = x => x !== null && typeof x === \"object\" && !Array.isArray(x);\nconst isCount = (x, min) => Number.isSafeInteger(x) && x >= min && x <= LIMIT;\nfunction exactKeys(x, keys) {\n  requireThat(isObject(x), \"需要对象\");\n  requireThat(Object.keys(x).length === keys.length &&\n    keys.every(k => Object.hasOwn(x, k)), \"字段不匹配\");\n}\nfunction migrate(raw) {\n  requireThat(typeof raw === \"string\" && raw.length <= 1_000_000, \"输入过大或非文本\");\n  const s = JSON.parse(raw);\n  requireThat(isObject(s) && (s.version === 1 || s.version === 2), \"不支持此版本\");\n  exactKeys(s, [\"version\", \"coins\", s.version === 1 ? \"bag\" : \"items\"]);\n  requireThat(isCount(s.coins, 0), \"金币非法\");\n  const items = {};\n  if (s.version === 1) {\n    requireThat(Array.isArray(s.bag) && s.bag.length <= 1000, \"背包非法\");\n    for (const row of s.bag) {\n      exactKeys(row, [\"id\", \"count\"]);\n      requireThat(IDS.includes(row.id) && isCount(row.count, 1), \"旧道具非法\");\n      const total = (items[row.id] ?? 0) + row.count;\n      requireThat(isCount(total, 1), \"合并后超过上限\");\n      items[row.id] = total;\n    }\n  } else {\n    requireThat(isObject(s.items), \"新背包非法\");\n    for (const [id, count] of Object.entries(s.items)) {\n      requireThat(IDS.includes(id) && isCount(count, 1), \"新道具非法\");\n      items[id] = count;\n    }\n  }\n  return JSON.stringify({ version: 2, coins: s.coins, items });\n}\nconst oldSave = {\n  version: 1, coins: 20,\n  bag: [{ id: \"potion\", count: 2 }, { id: \"potion\", count: 3 }]\n};\nconst raw = JSON.stringify(oldSave);\nconst wrong = JSON.stringify({\n  version: 2, coins: 20,\n  items: Object.fromEntries(oldSave.bag.map(x => [x.id, x.count]))\n});\nconst migrated = migrate(raw);\nconsole.log(\"错误候选仍通过格式检查：\", migrate(wrong));\nconsole.log(\"正确迁移：\", migrated);\nconsole.log(\"再次执行结果相同：\", migrate(migrated) === migrated);\n```\n\nwrong 是刻意构造的错误候选：它先丢掉两瓶药水，再以“已经是新版”的形式进入验证。迁移器不可能仅凭这个结果知道原来有五瓶，所以仍会接受它。这正是需要另行对比原始存档的原因。\n\n函数严格拒绝缺字段、额外字段和未知道具；这是本教学合同，不是适合所有游戏的兼容策略。真实存档如果包含扩展区，应为扩展区制定显式保留规则。不要靠放宽检查或全盘透传未知内容，来掩盖版本定义不完整。"
+    },
+    {
+      "heading": "本次实跑：格式通过、数量保持、重复执行分开报告",
+      "body": "正文代码在 Node.js v26.14.0 实际执行：\n\n| 检查对象 | 药水数量 | 金币 | 格式检查 |\n| --- | --- | --- | --- |\n| 原始 v1，两行分别为2和3 | 合计5 | 20 | 符合旧合同 |\n| 故意覆盖的 v2 候选 | 3 | 20 | 符合新合同 |\n| 正确迁移结果 | 5 | 20 | 符合新合同 |\n\n正确结果再次进入 migrate，输出文本相同。这称为本函数的重复执行稳定性；它不能单独证明首次迁移没丢东西。错误候选也能稳定地保留三瓶。\n\n额外验收枚举了两组药水数量各0–8、钥匙数量0–3的324种组合，零数量不写入旧行。按独立算术预期检查各 ID 数量与金币、行序变化、输入快照和重复执行，全部通过；另有25项非法输入检查与上限边界检查通过。没有将这些有限例子说成所有存档都正确的证明。\n\n正式项目还应统计：按源版本的迁移成功/拒绝数、拒绝原因、逐字段差异、读回不一致数、恢复演练结果。拒绝一份未知存档可能是正确保护；只追求“成功率100%”容易诱导程序丢弃不认识的信息。本期未调用模型、读真实玩家存档或测量生产迁移成功率。"
+    },
+    {
+      "heading": "接到 Cocos / Web：原文留存，写入与转换分别验收",
+      "body": "[Cocos Creator 3.8 LTS 存储文档](https://docs.cocos.com/creator/3.8/manual/en/advanced-topics/data-storage.html) 展示了 localStorage 的 getItem、setItem，以及用 JSON.stringify/parse 保存和读取对象。按项目模块写法可从 cc 导入 sys，使用 sys.localStorage；示例纯函数放在与组件解耦的 TypeScript/JavaScript 模块。\n\n以下是单写者、单机存档的接入方案，尚未在本次运行引擎验证：\n\n1. 进入启动读档状态，暂停自动保存和背包变更。读取旧槽位的完整原始文本，区分“不存在”与“有内容但解析失败”。\n2. 在内存生成候选；按源版本、新版合同及独立业务对账验收。只比较所有道具总数仍不够，要逐 ID 比较，避免把药水换成钥匙也误判守恒。\n3. 先写专用的新版本槽位，保留原槽位不动；写入失败就停止升级。回读文本、解析并重新检查，确认与候选一致后，本次启动才载入新状态。下次启动对已有新槽位仍要验版本和完整性，不能“键存在就算成功”。\n4. 后续正常存档使用新槽位。旧槽位只是迁移前快照，恢复它会丢失之后的进度；不得在一次普通读失败后悄悄自动覆盖。项目需要明确恢复入口、快照标识和保留期限。\n5. 演练新槽位写失败、读回不一致、写完立即退出、重启与重复升级。正式启动状态机至少区分读取、验证、迁移、写回核对、就绪、待恢复。\n\n[WHATWG Web Storage 规范](https://html.spec.whatwg.org/multipage/webstorage.html) 提醒开发者不要假设存在跨窗口锁，写入也可能因配额等原因失败。分槽位不等于事务，也不证明掉电后一定持久。多标签页或云同步游戏，应接入已有的单写者协调、事务或版本冲突处理；普通布尔变量不能锁住其他窗口。\n\nH5可先用测试来源和测试槽位演练；小游戏、移动原生、PC/主机分别适配平台存储和生命周期。联网经济的权威数据应由服务端迁移，客户端不能拿这段本地脚本决定玩家资产。本期代码只完成纯转换，不是可以直接替换线上存档系统的完整实现。"
+    },
+    {
+      "heading": "可复制提示词：让助手先列出会丢数据的地方",
+      "body": "```text\n你是游戏存档迁移的编程助手。请先审阅合同，再给纯函数和反例。\nv1={version:1, coins:非负整数, bag:[{id,count}]}\nv2={version:2, coins:非负整数, items:{id:count}}\n本例只有 potion、key；count 为正整数；同 ID 行是可相加的数量，\n没有耐久、词条或实例 ID。金币和各 ID 总量必须保持。\n金币与每 ID 合计不超过1000000，旧包最多1000行；超限拒绝，不截断。\n未知版本/字段/道具、缺字段、坏文本都拒绝，保留原始文本。\n输入是文本，返回新文本；禁止读写存储、网络请求和补偿发奖。\n已有合法 v2 再执行必须等价；不能把未知版本重置为初始角色。\n请给出：\n1. 合同歧义及需要人决定的地方；\n2. 显式版本分派的实现，不启用自动删字段、填默认值、转类型；\n3. 覆盖重复道具、空包、未来版本、超限、额外字段的反例；\n4. 将格式合法、逐 ID 守恒、重复执行、持久化可靠性分别验收。\n不要声称已运行代码或通过 Cocos 真机；预期值须独立手算。\n```\n\n实际使用时附上脱敏且获准的格式样本与历史字段说明；别把整批真实玩家存档交给助手来逐份“修”。让模型提交迁移规则和解释，由统一程序重放，才能比较同一版本的结果。\n\nAI 只在制作侧参与，本方案的玩家端没有云推理、逐次模型费或推理缓存。制作侧记录生成与审阅时间、实际服务用量；按合同版本、代码版本和模型信息保存候选，避免复用旧规则。模型不可用时按同一合同人工实现，游戏启动不等待助手。\n\n运行时仍需测存档大小、解析/转换/读写的P50/P95、启动时间与内存峰值，并设置输入预算；不能因“没有模型”就说零成本。本次未测 Cocos 性能、云费用或节省工时。"
+    },
+    {
+      "heading": "25 分钟练习：交五瓶药水，也交一份恢复计划",
+      "body": "1. 4分钟：手写两版合同和药水2+3的预期，注明物品是否可合并；若选用自有装备系统，先标出实例属性，本练习不强制转换它。\n2. 6分钟：运行代码，保存三行输出。解释为何 wrong 能通过新版检查，再把输入改成空背包，确认不会凭空发道具。\n3. 5分钟：用提示词让已有助手起草或审阅候选，也可人工完成并注明。补一个未来版本和一个合并超限样本，确认拒绝而非清档。\n4. 7分钟：有测试工程就只操作测试槽位，演练新槽位写失败和重启读回；无工程则提交存储接口的失败注入方案，明确未联调。不要用真实存档做练习。\n5. 3分钟：提交原始文本、候选、逐ID对账、实际输出与恢复计划。写明“纯函数通过”仍不能证明“持久化已可靠”，并列出下一项平台验收。\n\n四个正式来源均于2026-12-19（Asia/Shanghai）联网检索并打开：JSON Schema对象参考、Ajv滚动指南、Cocos 3.8 LTS手册、WHATWG Living Standard（页面标注更新于2026-12-18）。它们用于核对长期方法与既有工具，本期没有凑新品新闻；无第三方美术、音频或模型权重的采用。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "JSON Schema — object：properties、required 与 additionalProperties（2026-12-19 核验）",
+      "url": "https://json-schema.org/understanding-json-schema/reference/object"
+    },
+    {
+      "title": "Ajv — Modifying data during validation（2026-12-19 滚动指南；未安装包）",
+      "url": "https://ajv.js.org/guide/modifying-data.html"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS — User Data Storage（2026-12-19 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/en/advanced-topics/data-storage.html"
+    },
+    {
+      "title": "WHATWG HTML — Web Storage（Living Standard，页面更新于2026-12-18；2026-12-19 核验）",
+      "url": "https://html.spec.whatwg.org/multipage/webstorage.html"
+    }
+  ]
+}
