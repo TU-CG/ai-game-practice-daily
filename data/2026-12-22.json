@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-22",
+  "tags": [
+    "design",
+    "operations",
+    "testing"
+  ],
+  "title": "让 AI 整理玩家路线：走法相同，停顿不同，为什么分成两类",
+  "summary": "同一条上路，有人出发前等待，有人到终点后停留，聚类却把他们分开。用可运行的路线实验，理解时间采样与路程采样的差别，再把分组结果变成可回看的关卡证据；附 tslearn 工具案例、Cocos/Web 接入、提示词和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法＋原创小样本实验",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5 与小游戏；移动、PC/主机关卡分析可迁移；Node.js 26.14.0 实跑",
+  "sections": [
+    {
+      "heading": "场景：想找不同走法，却找到了不同停顿",
+      "body": "一款俯视角遗迹游戏有上下两条通道，策划想从试玩录像中找出常见路线，决定下一轮看哪些回放。四次试玩都从同一入口到同一出口：上路、下路各两次；其中一次在出发前等候，另一次到终点后才停留。记录器每隔相同时间记一个坐标。\n\n直接把“第一个坐标、第二个坐标……”拼成向量交给聚类，算法可能把两个在起点等待的人归为一类，而不是把两个走上路的人归为一类。它没有算错距离，**是这份距离在比较相同时刻的位置，而策划想比较的是路线形状。**\n\n本期 AI 是无监督机器学习：从未标路线类别的向量中拟合两个中心，并据此分组。没有生成式模型、神经网络或强化学习；等路程插值是数据预处理。状态机仍负责游戏流程，行为树或搜索可以产生机器人试玩路线，但聚类不替它们规划移动。场景、轨迹、代码和提示词均为原创，不是真实玩家数据。"
+    },
+    {
+      "heading": "先决定保留什么：路线形状与停留行为分两份分析",
+      "body": "本例只分析同一地图版本、同一起终点、同一行进方向的完整连续轨迹。上路折线为 (0,0)→(2,2)→(5,2)→(8,2)→(10,0)，下路把三个中间点的 y 改为 −2。每次额外放入四个起点或终点重复坐标，共九个等时间记录。\n\n做形状分析时，先算相邻点距离的累计和，得到从零到总路程 L 的刻度；再在 0、L/8、2L/8……L 上插值，仍取九个点。这样“走到全程一半时在哪”取代了“第五次记录时在哪”。只移除相邻重复点；绕路后返回同一点的记录仍保留。\n\n原始时间戳、总时长、各区域停留时长要另外保存。它们回答“哪里犹豫”，不是无用噪声。全程静止的记录单列，不能悄悄删掉后声称覆盖全部试玩。只有本次目标确实要忽略快慢与停顿时，才使用等路程表示。\n\n断线、传送、重生和跨地图先分段，不能用直线补出穿墙路线。低频记录若漏过转角，插值无法找回真实路径；九点也可能漏掉短小回头。不同地图比例、不同起点和不同楼层不能直接混入本例。不要分别把每条路线平移、旋转或按自身方差标准化，否则可能把关卡中有意义的空间差异一起抹掉。"
+    },
+    {
+      "heading": "公开工具案例：tslearn 提醒先定义“相似”",
+      "body": "[tslearn 的时间序列聚类指南](https://tslearn.readthedocs.io/en/stable/user_guide/clustering.html) 展示了逐时刻欧氏距离对时间偏移敏感的问题，并提供以 DTW 为距离的 TimeSeriesKMeans。DTW 允许序列位置对齐；本文的等路程采样是另一种明确丢弃速度信息的表示，两者不能等同，也不保证产生相同分组。\n\n本次打开的 stable 页面标为 tslearn 0.11.0；这是既有工具方法，不是今日新品。若要保留复杂的序列变化，可把 DTW 作为另外一组实验，审阅它允许的对齐和计算开销，不直接替换后宣布更准确。\n\n[scikit-learn KMeans 文档](https://scikit-learn.org/stable/modules/generated/sklearn.cluster.KMeans.html) 说明初始化与多次运行会影响拟合选择；本次页面标为 1.10.0。为避免本例被某一次初始化左右，下方仅对四条数据枚举两个非空簇的全部七种无序划分，取簇内平方距离和最小者。它优化同一个中心聚类目标，但不是 sklearn 的 Lloyd 算法，也不是 tslearn API。没有安装或运行这两个库。"
+    },
+    {
+      "heading": "可运行实验：同一聚类目标，只改变轨迹表示",
+      "body": "保存为 route-cluster.mjs，执行 node route-cluster.mjs，无额外依赖。每条二维轨迹展开为 18 个数；fitTwo 从输入拟合中心，不读取“上路／下路”名称。枚举只适合教学小样本，代码上限为 12 条，不能拿它处理全量运营日志。\n\n```javascript\nimport assert from 'node:assert/strict';\n\n// 将有序二维折线按累计路程等分；不改变原始时间日志。\nexport function byDistance(points, count = 9) {\n  assert(Array.isArray(points) && points.length >= 2);\n  assert(Number.isInteger(count) && count >= 2 && count <= 1000);\n  const p = [];\n  for (const v of points) {\n    assert(Array.isArray(v) && v.length === 2 &&\n      v.every(x => Number.isFinite(x) && Math.abs(x) <= 1e6));\n    if (!p.length || v.some((x, d) => x !== p.at(-1)[d])) p.push([...v]);\n  }\n  assert(p.length >= 2, '全程静止：另行统计，不进入路线聚类');\n  const s = [0];\n  for (let i = 1; i < p.length; i++)\n    s.push(s.at(-1) + Math.hypot(p[i][0]-p[i-1][0], p[i][1]-p[i-1][1]));\n  let j = 1;\n  return Array.from({length: count}, (_, i) => {\n    const target = s.at(-1) * i / (count-1);\n    while (j < p.length-1 && s[j] < target) j++;\n    const t = (target-s[j-1]) / (s[j]-s[j-1]);\n    return p[j].map((v, d) => p[j-1][d] + t*(v-p[j-1][d]));\n  });\n}\n\n// 仅供小样本：枚举两个非空簇，精确最小化簇内平方距离。\nexport function fitTwo(rows) {\n  assert(Array.isArray(rows) && rows.length >= 2 && rows.length <= 12);\n  const dim = rows[0].length;\n  assert(dim > 0 && rows.every(r => r.length === dim && r.every(Number.isFinite)));\n  let best = null;\n  // 第0条固定在簇0，排除全在簇0，避免重复枚举互换标签。\n  for (let mask = 1; mask < 2 ** (rows.length-1); mask++) {\n    const labels = rows.map((_, i) => i === 0 ? 0 : (mask >> (i-1)) & 1);\n    const centers = [0, 1].map(k => {\n      const group = rows.filter((_, i) => labels[i] === k);\n      return Array.from({length: dim}, (_, d) =>\n        group.reduce((sum, r) => sum+r[d], 0) / group.length);\n    });\n    const sse = rows.reduce((sum, r, i) => sum+r.reduce(\n      (s, v, d) => s+(v-centers[labels[i]][d])**2, 0), 0);\n    if (!best || sse < best.sse) best = {labels, centers, sse};\n  }\n  return best;\n}\n\nconst ids = ['上路起点等', '上路终点等', '下路起点等', '下路终点等'];\nconst tracks = [2, -2].flatMap(y => {\n  const route = [[0,0], [2,y], [5,y], [8,y], [10,0]];\n  return [\n    [...Array.from({length:4}, () => [0,0]), ...route],\n    [...route, ...Array.from({length:4}, () => [10,0])]\n  ];\n});\nfor (const [name, samples] of [\n  ['等时间记录', tracks],\n  ['等路程采样', tracks.map(p => byDistance(p))]\n]) {\n  const fit = fitTwo(samples.map(p => p.flat()));\n  const groups = [0,1].map(k => ids.filter((_, i) => fit.labels[i] === k));\n  console.log(JSON.stringify({name, groups, sse: fit.sse}));\n}\n```\n\n这里的中心是各维坐标的平均值，可能落在墙里，并不是一条可执行路线。交策划复核时，选最靠近中心的真实轨迹，再附一个较远样本；不要让 NPC 沿平均线行走。"
+    },
+    {
+      "heading": "本次实跑：分组改变了，不能把零误差当成产品成绩",
+      "body": "正文代码在 Node.js v26.14.0 实际运行，结果如下：\n\n| 表示 | 第一组 | 第二组 | 簇内平方距离和 SSE |\n| --- | --- | --- | --- |\n| 原始等时间记录 | 上路起点等、下路起点等 | 上路终点等、下路终点等 | 48 |\n| 等路程九点 | 上路起点等、上路终点等 | 下路起点等、下路终点等 | 0 |\n\n零来自手工数据的构造：同一条折线只改变重复端点，按路程重采样后会完全重合。它不是“AI 准确率 100%”，也没有证明玩家自然分为两类。两行改变了特征表示，SSE 不能当作同一把尺子的质量提升；本例 k=2 也是预先设定。\n\n另核对了可手算的 3—4 折线插值、首尾点、重复停留、直线段细分、整体平移与缩放、反向轨迹、输入不变及 10 项非法参数。四条输入的 24 种排列，在两种表示下都保持相同分组关系；簇编号本身没有业务意义。\n\n真实验收应记录：纳入与排除的轨迹数、地图与端点覆盖、每簇人数和真实代表；再抽查同路线不同速度是否同组、上下不同路线是否被混组。比较不同采样点数、不同 k 和初始化时的稳定性。若看起来只是连续变化，就保留原始路线图，不强行命名玩家类型。聚类只能提供回放线索，不能证明“迷路”“讨厌这条路”或某次改版的因果效果。"
+    },
+    {
+      "heading": "迁移到 Cocos / Web：游戏端采集，制作侧拟合",
+      "body": "1. 先固定问题，例如“本关完整通关路线有哪些常见形状”。为每段记录匿名回放 ID、mapVersion、起终点、逻辑时间与统一坐标；原始日志与分析派生数据分开保留。\n2. [Cocos Creator 3.8 LTS 坐标文档](https://docs.cocos.com/creator/3.8/manual/en/concepts/scene/coord.html) 区分世界坐标与相对父节点的局部坐标。不要混用不同父节点下的 position，也不要记录随镜头移动的屏幕坐标。把角色位置转换到同一关卡坐标系后复制数值保存；3D 地图明确取水平面哪两个轴，楼层另记。\n3. 在逻辑位置更新后按固定策略采样，遇到传送等事件明确截段。先用一条已知转角路线测试采样是否足够；采集频率与日志上限通过实测决定。数组采用有界缓冲，批量落盘或上报，失败不阻塞玩法。\n4. 制作侧按版本与端点筛选，生成等路程向量并拟合；将簇 ID、成员、真实代表、预处理参数与拟合版本保存为分析结果。新数据使用同一表示，重新拟合后不能把旧簇编号直接当成新簇编号。\n5. 在关卡回放工具叠加真实轨迹，由策划核对入口、分岔与回头；之后才决定是否调整引导或开展独立试玩。移动、小游戏与 PC/主机可沿用同一数据合同，分别核对坐标、采样和平台日志预算。\n\n本方案的聚类在开发机或分析服务器离线执行，游戏运行时没有模型请求、推理等待或按次模型费用；仍有采样、缓冲、上传、存储与批处理开销。缓存派生结果时绑定数据批次、地图版本、坐标单位、重采样点数和算法参数。处理失败保留原始回放与上次已核验分析；本期没有运行 Cocos、真机或生产日志，不报告性能收益。"
+    },
+    {
+      "heading": "可复制提示词：让助手解释证据，不给玩家贴标签",
+      "body": "```text\n请协助审阅一个关卡的路线聚类结果。\n目标：比较相同起终点下的路线形状，不分析停留时长。\n输入：地图版本与坐标单位、采样/截段规则、原始轨迹、\n等路程点数、簇成员、真实代表回放，以及排除原因。\n先检查坐标与轨迹完整性，再比较同路线不同停顿的分组。\n列出可能由断点、漏转角、点数不足或混合版本导致的差异。\n每条结论引用具体轨迹 ID 和位置；无法判断就标待回放。\n不得从簇编号推断玩家意图、水平、流失原因或改版收益。\n提出一个能区分两种解释的下一步检查。\n```\n\n这段提示词用于已有助手的制作侧审阅，人工填写同样有效。本次没有另行调用外部模型审阅，也没有将真实玩家数据发送给模型。若以后用云端语言模型写分析摘要，另记调用等待与用量，复用同一数据快照的审核结果，并保留人工回放入口。"
+    },
+    {
+      "heading": "25 分钟练习：交两种分组，也交一条适用边界",
+      "body": "1. 4 分钟：画出上下两条折线，标出四次停留。先写下你的分析目标是“走法”还是“犹豫”，说明为什么不能共用一套删减规则。\n2. 6 分钟：运行代码，保存两行输出。把起点等待改成中途等待，核对等路程表示；再把同一直线拆成更多小段，检查结果是否保持。\n3. 5 分钟：添加一个真正回头的小环，分别使用 5、9、17 个采样点，回看哪些几何细节被遗漏。不要只看 SSE 的大小。\n4. 7 分钟：有 Cocos 测试场景就记录一段自有试玩，核对镜头移动与父节点变化是否污染坐标；没有工程则手写一条传送日志并说明截段位置，注明尚未引擎验证。\n5. 3 分钟：交原始日志、派生点、两种分组、一个排除原因与真实代表。结论限定为“这份表示更符合本次形状问题”，把玩家体验留给后续回放与试玩。\n\n三项正式来源均于 2026-12-22（Asia/Shanghai）联网检索并打开；版本取实际页面标注，滚动文档不等于已安装版本。本文为长期方法与原创实验，不包含新品发布消息。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "tslearn 0.11.0：Time Series Clustering（stable 页面，2026-12-22 核验）",
+      "url": "https://tslearn.readthedocs.io/en/stable/user_guide/clustering.html"
+    },
+    {
+      "title": "scikit-learn 1.10.0：KMeans（stable 页面，2026-12-22 核验）",
+      "url": "https://scikit-learn.org/stable/modules/generated/sklearn.cluster.KMeans.html"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS：坐标系与节点变换（2026-12-22 核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/en/concepts/scene/coord.html"
+    }
+  ]
+}
