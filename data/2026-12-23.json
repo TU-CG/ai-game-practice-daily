@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-23",
+  "tags": [
+    "testing",
+    "gameplay",
+    "development"
+  ],
+  "title": "训练 AI 自动试玩：画面镜像了，左右动作也要交换",
+  "summary": "为了增加试玩训练样本，把截图左右翻转，却继续标注原来的动作，模型可能收到互相矛盾的指令。用实际拟合的小实验检查画面与动作的对应关系；附 Torchvision 工具案例、Cocos/Web 接入、可复制提示词和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法 / 原创监督学习实验",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5 与小游戏的视觉试玩数据；移动与 PC/主机可迁移成对变换和验收方法；Node.js v26.14.0 实跑",
+  "sections": [
+    {
+      "heading": "场景：同一盏左侧路灯，被教成两个相反动作",
+      "body": "团队训练一个自动试玩机器人：角色位于画面中线，看见哪侧通道的安全灯亮，就向那侧移动。为增加训练数据，脚本给每张截图加一份水平镜像，却原样复制动作标签。原本“灯在左边，向左”的示范，变成了“灯在右边，仍向左”。\n\n**对方向敏感的控制任务，变换画面时必须检查动作含义是否也变了。** 图里仍有一盏灯，只能说明物体类别没变；不能据此判断应按哪个方向键。\n\n本期属于监督学习式模仿：从标注的观测—动作对拟合一个小分类器。没有生成式模型、强化学习奖励或神经网络训练。镜像是确定性预处理；状态机负责采集、决策和执行，行为树或搜索可提供专家示范，但不是这个分类器。场景、像素、代码和提示词均为原创，不是真实游戏截图。"
+    },
+    {
+      "heading": "先定变换合同：图像、动作与游戏规则要对应",
+      "body": "本例固定正向俯视镜头，动作是屏幕左移 −1、屏幕右移 +1。水平镜像把像素列 x 映到 W−1−x，同时交换动作符号。上、下、等待是否保持，要看你的动作表，不能对所有动作 ID 直接取负。\n\n| 数据含义 | 水平镜像后的处理 |\n| --- | --- |\n| 左移／右移的语义动作 | 交换两个语义，再映回项目动作 ID |\n| 像素中心索引 x，范围 0 到 W−1 | W−1−x；连续边界坐标另定合同 |\n| 水平速度 vx | 在同一镜像坐标系下变成 −vx |\n| 多帧观测 | 同一段采用一致变换，不能逐帧随机左右跳 |\n| 固定 HUD 按钮、文字、角色左右手能力 | 不能默认满足镜像对称，需要单独验证或排除 |\n\n判断有效性还要看动力学：在一个左右对称的格点环境中，位置 x 执行动作 a 到 x+a；镜像后应满足“先走再镜像”和“先镜像，再执行变换后的动作”到达同一状态。若左侧是单向门、右侧是普通门，或攻击只向持盾侧生效，翻图可能造出游戏中根本不存在的样本。\n\n先按原始关卡、整段录制或采集批次划分训练与验收，再只对训练部分增强。同一截图和它的镜像应属于同一来源组，不能分散到两边制造泄漏。真正的验收还需保留未经增强的独立试玩。"
+    },
+    {
+      "heading": "公开工具案例：Torchvision 会翻图，不会猜游戏动作",
+      "body": "[Torchvision RandomHorizontalFlip](https://docs.pytorch.org/vision/stable/generated/torchvision.transforms.v2.RandomHorizontalFlip.html) 按指定概率水平翻转输入，并支持图像、视频及 BoundingBoxes 等类型。本次打开的 stable 文档标为 0.29，这是既有工具，不是今日发布新闻。\n\n[自定义 v2 变换指南](https://docs.pytorch.org/vision/stable/auto_examples/transforms/plot_custom_transforms.html) 的示例中，框的位置发生变化，而类别整数仍保持原值。用于“猫／狗”分类可能合理，用作“左移／右移”标签就不能照搬。可以在知道输入结构的自定义变换中一次决定是否翻转，同时处理图像与动作；分别随机调用两次，会让二者失去对应。\n\n[imitation 的 BC 文档](https://imitation.readthedocs.io/en/stable/algorithms/bc.html) 将行为克隆定义为从专家观测—动作对监督学习策略，也指出其泛化与错误恢复局限。下方只实现最近类中心的教学基线，不调用 imitation 的神经策略或 Torchvision；正确增强不等于解决完整试玩的长程错误。"
+    },
+    {
+      "heading": "可运行实验：从四条示范拟合三个策略",
+      "body": "每张合成观测是 3×5 灰度数组，只有一个表示安全通道的亮点。动作只考察向左或向右的一次选择，不模拟整局。固定特征是左右半区亮度和；分类器学习每个动作的平均特征，推理时选择较近的类中心，等距返回 null。\n\n训练四张图：两侧各两张，亮度 0.6 和 1，亮点都在中行。独立构造十二张探针：两侧×亮度 0.4／0.8×三种行位置；没有逐像素重复训练图，但仍是同一个极简生成规则。\n\n保存为 mirror-actions.mjs，运行 node mirror-actions.mjs，无额外依赖。\n\n```javascript\n// 原创教学实验：3×5 灰度观测，-1=屏幕左移，1=屏幕右移。\nconst W = 5, H = 3;\nfunction checkImage(p) {\n  if (!Array.isArray(p) || p.length !== W * H ||\n      Array.from(p).some(v => !Number.isFinite(v) || v < 0 || v > 1))\n    throw new Error('需要15个0到1之间的灰度值');\n}\nexport function mirror(p) {\n  checkImage(p);\n  return p.map((_, i) => p[Math.floor(i / W) * W + W - 1 - i % W]);\n}\nexport function feature(p) {\n  checkImage(p);\n  const f = [0, 0];\n  p.forEach((v, i) => { if (i % W !== 2) f[i % W < 2 ? 0 : 1] += v; });\n  return f; // 左半、右半亮度总和；中列不参与。\n}\nexport function augment(rows, paired) {\n  return rows.flatMap(({ image, action }) => {\n    if (action !== -1 && action !== 1) throw new Error('未知动作');\n    return [{ image: [...image], action },\n      { image: mirror(image), action: paired ? -action : action }];\n  });\n}\nexport function fit(rows) {\n  const centers = [-1, 1].map(action => {\n    const group = rows.filter(r => r.action === action).map(r => feature(r.image));\n    if (!group.length) throw new Error('每类至少一条训练数据');\n    return [0, 1].map(j => group.reduce((s, f) => s + f[j], 0) / group.length);\n  });\n  if (rows.some(r => r.action !== -1 && r.action !== 1)) throw new Error('未知动作');\n  return image => {\n    const f = feature(image);\n    const d = centers.map(c => (f[0] - c[0]) ** 2 + (f[1] - c[1]) ** 2);\n    if (Math.abs(d[0] - d[1]) < 1e-12) return null; // 等距时不强选。\n    return d[0] < d[1] ? -1 : 1;\n  };\n}\nexport function sample(action, brightness, row) {\n  if (![-1, 1].includes(action) || !Number.isFinite(brightness) ||\n      brightness <= 0 || brightness > 1 || !Number.isInteger(row) || row < 0 || row >= H)\n    throw new Error('样本参数无效');\n  const image = Array(W * H).fill(0);\n  image[row * W + (action === -1 ? 1 : 3)] = brightness;\n  return { image, action };\n}\nexport const train = [-1, 1].flatMap(a => [0.6, 1].map(b => sample(a, b, 1)));\nexport const holdout = [-1, 1].flatMap(a => [0.4, 0.8].flatMap(b =>\n  [0, 1, 2].map(y => sample(a, b, y))));\nexport function evaluate(policy, rows) {\n  let correct = 0, rejected = 0, forcedLeftCorrect = 0;\n  for (const r of rows) {\n    const a = policy(r.image);\n    correct += Number(a === r.action);\n    rejected += Number(a === null);\n    forcedLeftCorrect += Number((a ?? -1) === r.action);\n  }\n  return { total: rows.length, correct, rejected, forcedLeftCorrect };\n}\nfor (const [name, rows] of [['原始', train], ['只翻画面', augment(train, false)],\n  ['成对变换', augment(train, true)]]) {\n  console.log(JSON.stringify({ name, training: rows.length,\n    ...evaluate(fit(rows), holdout) }));\n}\n```\n\n左右亮度特征是人为设计的，不是模型自己学会了视觉定位。null 仅表示距离相同，不是经过校准的低置信度检测；两盏灯同时亮、画面杂乱或缺失目标，都需要另设验收与回退。"
+    },
+    {
+      "heading": "本次实跑：错误增强让两个动作中心重合",
+      "body": "正文代码在 Node.js v26.14.0 实际运行：\n\n| 训练方案 | 样本数 | 十二张探针选对 | 等距拒绝 | 若拒绝时一律强选左，选对数 |\n| --- | --- | --- | --- | --- |\n| 不增强 | 4 | 12 | 0 | 12 |\n| 只翻画面、保留动作 | 8 | 0 | 12 | 6 |\n| 画面与动作成对变换 | 8 | 12 | 0 | 12 |\n\n原始与成对方案的左／右中心分别是 (0.8,0)、(0,0.8)。错误增强让两类都混入两侧亮点，中心同时变成 (0.4,0.4)，任何画面到它们的距离都一样。强行左选会得到 6/12，却只是单侧默认动作。\n\n成对方案没有超过不增强基线：原始数据已经左右平衡，新增镜像重复了已有模式。**本实验说明标签矛盾如何破坏学习，没有证明镜像一定提高效果。** 12/12 只是手工探针的一步分类成绩，不能称为整局通关率或真实视觉泛化能力。\n\n另核对了非对称像素图的手算翻转、翻转两次还原、左右特征交换、54 个亮度／行位置探针、8 条合法格点转移的镜像关系，以及13项非法输入。输入隔离与空白／对称画面检查通过。还保留失败边界：两侧都亮且亮度略有不同，分类器仍会选一边；它不会自动识别“当前任务不允许判断”。"
+    },
+    {
+      "heading": "迁移到 Cocos / Web：先采对，再增强，最后执行",
+      "body": "1. 用自有几何占位场景确认镜像对称，列出语义动作与引擎输入的映射。每份记录带 episodeId、逻辑步、构建版本、镜头／裁剪配置、观测和专家动作，避免录下行动后的画面却配上行动前标签。\n2. [Cocos Creator 3.8 LTS Render Texture 文档](https://docs.cocos.com/creator/3.8/manual/en/asset/render-texture.html) 展示将相机输出到 RenderTexture，并用 readPixels 读取像素。可用专用观察相机采集玩法区域；采样时机、行方向和像素格式要在目标平台核对。本期没有运行引擎截图链路。\n3. 在制作侧先完成来源分组与数据划分，再把镜像和动作映射封装成一个变换。记录是否翻转、原样本 ID 和变换版本；需要速度、角度或历史帧的策略，一起变换相关字段。\n4. 保留不增强基线，使用相同训练设置比较候选；先审阅左右配对样本，再在冻结的独立场景运行。发现非对称机制时停用这一增强，或由游戏状态重建合法对称场景，不靠修图猜规则。\n5. 将批准策略接到统一动作入口，由既有规则复核合法性。模型只提交意图；返回 null、过期或失败时由测试控制器暂停／接管，并记录原因。不能把接管后的成功算成模型自主成功。\n\n小游戏、H5 与移动端重点复测横竖屏、镜头跟随和 UI 分层；PC/主机同样适用数据合同，但摄像机投影、输入坐标和动作空间需要各自适配。本文数组例子不包含物理碰撞、连续控制或真实按钮点击。"
+    },
+    {
+      "heading": "评估与成本：样本变多，不代表独立证据变多",
+      "body": "至少分开记录原始来源组数、增强样本数、左右动作各自的错误率、拒绝率，以及冻结策略的自主完成率和接管次数。对称性检查可比较“镜像后策略动作”与“原动作的变换”，但只满足对应关系仍不证明动作正确。多次训练要报告波动，不能只挑最好的一次。\n\n本方案训练在开发机，小游戏测试版可端侧加载冻结策略；没有逐次云 API 费，仍有权重、采图、像素回读、预处理、推理和内存开销。测完整的观测到执行 P50/P95、主线程耗时及多机器人峰值负载，不从这段小数组代码推算手机速度。\n\n优先按逻辑决策频率采样，限制在途工作与缓存占用。缓存模型和预处理配置时绑定版本；动作结果还依赖完整观测、历史状态与快照编号，不能因画面“差不多”就复用。若推理迁到云端，额外测上传、排队、网络等待和实际用量，设置超时及每局预算，失联回到批准的本地控制器。本文没有运行云模型、测量费用或报告性能收益。\n\n实验只有原创数值图，不下载第三方素材或权重。若使用真实游戏录制训练，先确认素材与录制数据允许相应用途；工具代码许可不自动覆盖输入资产。"
+    },
+    {
+      "heading": "25 分钟练习：交一对样本，再交一条禁止翻转的规则",
+      "body": "先用下面的提示词让已有助手审阅数据合同，也可以人工填写。本次没有另行调用外部模型。\n\n```text\n你是视觉试玩数据审阅者。任务：角色朝亮起的安全通道移动。\n输入：镜头坐标定义、动作语义表、原始观测与标签、拟采用的水平镜像。\n请逐项列出图像、动作、速度、历史帧、HUD 是否需要变换及理由。\n给一对可手算样本，检查先执行再镜像与先镜像再执行是否对应。\n再举一条不满足左右对称的游戏规则；不确定的项目标为待验证。\n提出不增强基线、来源分组、逐动作错误率与自主试玩验收方案。\n不要把样本翻倍当成独立数据翻倍，不要声称已运行引擎或训练模型。\n```\n\n1. 4分钟：画一张左灯和一张右灯观测，填写动作；加入“固定左侧背包按钮”，说明为什么不能把整屏都当成对称世界。\n2. 6分钟：运行代码，保存三行输出；手算错误方案的两个 (0.4,0.4) 中心。解释为何强选左得到一半正确。\n3. 5分钟：加入双灯或遮挡探针，检查拒绝是否覆盖它；列出一个模型会给动作、但任务不允许判断的输入。\n4. 7分钟：有 Cocos 工程就采一对自有对称场景，核对像素、时序与语义动作；没有工程则提交数据表，把引擎采样和完整试玩标为未验证。\n5. 3分钟：交原始样本、变换版本、基线结果和禁止增强条件。下一轮用独立关卡验收，不能把本次探针反复调到满分后继续称为留出测试。\n\n四项正式来源于2026-12-23（Asia/Shanghai）联网检索并打开。Torchvision为0.29文档；imitation为stable滚动文档，未据此推断安装版本；Cocos为3.8 LTS。本文是长期方法和原创教学实验，不包含新品发布消息。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "Torchvision 0.29：RandomHorizontalFlip（stable文档，2026-12-23核验）",
+      "url": "https://docs.pytorch.org/vision/stable/generated/torchvision.transforms.v2.RandomHorizontalFlip.html"
+    },
+    {
+      "title": "Torchvision 0.29：自定义v2变换与类别标注（2026-12-23核验）",
+      "url": "https://docs.pytorch.org/vision/stable/auto_examples/transforms/plot_custom_transforms.html"
+    },
+    {
+      "title": "imitation：Behavioral Cloning（stable滚动文档，2026-12-23核验）",
+      "url": "https://imitation.readthedocs.io/en/stable/algorithms/bc.html"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS：Render Texture与readPixels（2026-12-23核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/en/asset/render-texture.html"
+    }
+  ]
+}
