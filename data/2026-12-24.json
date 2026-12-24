@@ -1,0 +1,64 @@
+{
+  "date": "2026-12-24",
+  "tags": [
+    "performance",
+    "development"
+  ],
+  "title": "端侧 AI 第一次出招慢：把加载、建会话与首轮推理分开测",
+  "summary": "端侧策略反复测试很快，玩家第一次召唤伙伴却仍要等。用可复用的分阶段计时框架，检查首次可用结果、后续调用与预热代价；附 ONNX Runtime Web 工具案例、Cocos 接入、原创模拟和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法 / 原创计时模拟",
+  "scope": "Cocos Creator 3.8 LTS 的 Web/H5 端侧模型接入；小游戏须核对宿主能力；移动、PC/主机可迁移测量方法；Node.js v26.14.0 验证计时框架",
+  "sections": [
+    {
+      "heading": "场景：测试面板很快，第一次召唤伙伴却没反应",
+      "body": "一款地牢游戏给伙伴接了小型学习策略：读取附近敌人和自身状态，输出移动或防守意图。开发者连按测试按钮，响应已经很短；玩家第一次召唤伙伴时，伙伴却停了一下。日志只统计后续推理，模型准备和首次调用没有进入报表。\n\n**“文件已经拿到”“会话已经创建”“第一次得到可用意图”应是三个独立检查点。** 首次调用慢只是现象，是否来自编译、分配、数据搬运或其他工作，需要时间线确认，不能看到一次慢就断言是 GPU。\n\n这里的 AI 是部署已训练策略进行推理，可来自监督学习或强化学习；不需要生成式模型现场写行动。状态机负责准备与降级，行为树或规则控制器承接具体动作，路径搜索继续处理移动。本期只验证计时框架，不训练或运行策略模型；游戏场景、代码和数字均为原创。"
+    },
+    {
+      "heading": "先定测量边界：首次体验不能藏进重复调用里",
+      "body": "为同一模型、后端、输入形状与设备建立一份记录。最少区分下列阶段：\n\n| 记录 | 起止边界 | 需要说明的条件 |\n| --- | --- | --- |\n| 模型加载 | 开始取模型到全部所需字节可用 | 网络还是缓存；外部权重是否一起计入 |\n| 建立会话 | 用已加载字节开始创建，到创建完成 | 运行库版本、后端与选项 |\n| 首轮决定 | 准备输入到得到游戏可使用的意图 | 包含必要的回读、后处理与输出检查 |\n| 后续决定 | 同一会话继续执行 | 保留每次耗时和顺序，不直接称为稳态 |\n| 玩家体验 | 玩家请求到动作被采用、画面反馈 | 包含排队、逻辑步等待和渲染，另行测量 |\n\n下面代码的 firstReadyMs 从模型加载开始计，到首个可用意图为止；不包含此前的脚本下载，也不包含此后的画面呈现。若运行库已预先导入，要在报告中写明，不能把它称作从打开游戏起的完整启动时间。\n\n“冷启动”也要定义：新建一个会话，不代表浏览器网络缓存、进程或驱动缓存都为空。分别记录首次访问、资源已缓存但新建会话、同一会话重复调用；普通刷新不能自动证明所有缓存都清掉。固定实验条件，保留多次独立启动的分布。"
+    },
+    {
+      "heading": "公开工具案例：ONNX Runtime Web 的首次工作与数据位置",
+      "body": "[ONNX Runtime Web 会话选项](https://onnxruntime.ai/docs/tutorials/web/env-flags-and-session-options.html) 描述了 enableGraphCapture：符合静态形状且计算都在对应 WebGPU 后端等条件时，首次运行可记录执行，后续复用。它不是所有模型都可开启的通用提速按钮；同页还要求 JavaScript 与 WASM 文件来自同一构建。\n\n这给测量一个具体理由：创建成功之后，仍要观察首轮运行。先用批准的普通配置建立基线；尝试捕获等选项时，重新测初始化、首次、重复调用、内存和输出一致性。不能只挑最快的后续结果。\n\n[WebGPU 教程](https://onnxruntime.ai/docs/tutorials/web/ep-webgpu.html) 区分 CPU 输出与留在 GPU 的输出。运行库创建并持有的 GPU 输出可用 getData() 回读，并需适时 dispose()；用户自己预分配的缓冲区有不同所有权约定。若游戏逻辑要读取分数选动作，测量应覆盖所需回读；若消费端仍在 GPU，则定义相应完成边界，不为计时额外搬回全部数据。\n\n这些是2026-12-24核验的滚动 Web 文档，不是今日发布新闻。本次未安装 onnxruntime-web，不推断当前 npm 版本；实际工程应锁定具体版本、模型和后端，按该版本核对 API。"
+    },
+    {
+      "heading": "可复制代码：先测首轮，再保留每次后续调用",
+      "body": "保存为 startup-probe.mjs，运行 node startup-probe.mjs，无额外依赖。probe 可接真实适配器；底部 demo 则用虚拟时钟推进人工指定的耗时，**输出不是本机速度，也不是 ONNX 的性能成绩**。\n\n适配器约定：load 返回完整模型字节；create 只用这些字节建立会话；decide 在必要的预处理、推理、回读和意图检查结束后才完成，且不执行玩法动作；close 释放会话。每轮临时张量由适配器自行释放。代码逐次 await，不并发压测。\n\n```javascript\n// 原创计时框架；demo 使用虚拟时钟，不测量任何模型或设备。\nexport function stats(values) {\n  if (!Array.isArray(values) || !values.length ||\n      Array.from(values).some(x => !Number.isFinite(x) || x < 0))\n    throw new Error('需要非空、有限、非负的耗时');\n  const a = [...values].sort((x, y) => x - y);\n  const q = p => a[Math.ceil(p * a.length) - 1]; // nearest-rank\n  return { n: a.length, mean: a.reduce((s, x) => s + x, 0) / a.length,\n    p50: q(0.5), p95: q(0.95), max: a.at(-1) };\n}\nexport async function probe(api, repeats = 20, now = () => performance.now()) {\n  if (!Number.isInteger(repeats) || repeats < 1 || repeats > 10000)\n    throw new Error('重复次数需要为1到10000');\n  const rows = [];\n  let session;\n  async function timed(phase, action) {\n    const start = now();\n    const value = await action();\n    const end = now();\n    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start)\n      throw new Error('计时时钟无效');\n    rows.push({ phase, ms: end - start });\n    return value;\n  }\n  try {\n    const began = now();\n    const bytes = await timed('load', () => api.load());\n    await timed('create', async () => { session = await api.create(bytes); });\n    await timed('first', () => api.decide(session));\n    const firstReadyMs = now() - began;\n    if (!Number.isFinite(firstReadyMs) || firstReadyMs < 0)\n      throw new Error('首次就绪时间无效');\n    for (let i = 0; i < repeats; i++)\n      await timed('repeat', () => api.decide(session));\n    return { rows, firstReadyMs,\n      runs: stats(rows.slice(2).map(r => r.ms)),\n      repeated: stats(rows.slice(3).map(r => r.ms)) };\n  } finally {\n    if (session !== undefined) await api.close(session);\n  }\n}\nexport async function demo() {\n  let clock = 0, calls = 0;\n  const advance = async (ms, value) => {\n    await Promise.resolve(); clock += ms; return value;\n  };\n  return probe({\n    load: () => advance(120, new Uint8Array(0)),\n    create: () => advance(80, { simulated: true }),\n    decide: () => advance(calls++ === 0 ? 240 : 4, 'wait'),\n    close: async () => {}\n  }, 20, () => clock);\n}\nconst result = await demo();\nconsole.log(JSON.stringify({ firstReadyMs: result.firstReadyMs,\n  firstRunMs: result.rows[2].ms, runs: result.runs, repeated: result.repeated }));\n```\n\n真实接入时，load 必须检查响应状态并读完响应体；仅等 fetch 返回响应头不够。带外部数据的模型还需加载相应权重。任一阶段失败会抛错，不返回一份看似正常的汇总；测试台应另外保存失败次数与阶段，不能只报告成功样本。\n\n这是一份有限次数、无超时机制的测试工具。不要直接从游戏 update 调用整个 probe，也不要拿它充当正式运行时的任务管理器。"
+    },
+    {
+      "heading": "本次实跑：P95 只有4，仍可能漏掉首次240",
+      "body": "在 Node.js v26.14.0 执行正文代码，得到以下**模拟毫秒**：\n\n| 指标 | 结果 |\n| --- | --- |\n| 加载 / 建会话 | 120 / 80 |\n| 首轮决定 | 240 |\n| 从加载开始到首次可用 | 440 |\n| 后续20次 | 每次4 |\n| 首轮加后续，共21次 | 均值约15.238，P50=4，P95=4，最大值240 |\n\n本例使用 nearest-rank 分位数：21个值排好序，P95取第 ceil(0.95×21)=20 个，恰好仍是4。唯一的240位于第21个。因此，**连“所有调用的 P95”都不能代替首次体验指标**；对只调用一次就离开的玩家尤其如此。\n\n若在进入关卡前先完成模拟中的首轮工作，后续请求可以落在4这一段，但先前440的准备并未消失。它只是被安排在另一个时间点；是否影响开场等待、耗电或下载，需要真实测量。本例没有证明预热提高了设备速度。\n\n检查覆盖手算统计、19/20/21样本的分位边界、异步阶段顺序、推理失败后的会话释放、非法输入及40种重复次数。它证明计时和汇总按约定工作，不证明一次预热就稳定。真实数据应画出调用顺序，按代表性输入和形状复测，再决定需要多少准备工作。"
+    },
+    {
+      "heading": "接入 Cocos：把“模型可用”做成显式状态",
+      "body": "1. 建立一个有明确所有者的策略服务，记录模型版本、后端、输入合同和准备状态。多个伙伴共享适用的会话与准备任务，避免每个角色创建一份；是否支持并发调用按实际后端核验。\n2. 在可接受的准备阶段加载、创建并运行代表性输入。先用旁路模式检查输出形状、有限数值和动作语义，再标记 ready；预热不能真的移动角色、扣血或发奖。循环策略的隐藏状态还需重置，不能把预热历史带入首局。\n3. [Cocos Creator 3.8 LTS 生命周期文档](https://docs.cocos.com/creator/3.8/manual/en/scripting/life-cycle-callbacks.html) 给出了 onLoad、start、update 等执行时机。业务上额外维护 loading、warming、ready、failed；不要把组件进入 start 等同于外部异步模型已经就绪。\n4. 伙伴出现时，若尚未 ready，让已批准的规则或行为树继续服务；模型可用后在合适的逻辑边界切换。准备完成时检查场景和服务代次，已销毁的场景不接收旧结果；释放也由服务所有者统一负责。\n5. 先测普通配置，再逐项试预热、后端或捕获选项。保存同一输入的结果与时序，不允许为了降低耗时而遗漏后处理、改变输入尺寸却不复验策略质量。\n\nWeb/H5 可以从浏览器构建着手；小游戏不能默认拥有浏览器同等的 WebGPU、Worker 或跨源能力。移动设备补测后台恢复与持续负载；PC/主机迁移测量合同，实际推理后端另行集成。本次没有运行 Cocos 或这些目标平台。"
+    },
+    {
+      "heading": "上线验收：准备成本、对局负载与降级一起记录",
+      "body": "[ONNX Runtime Web 性能诊断指南](https://onnxruntime.ai/docs/tutorials/web/performance-diagnosis.html) 提供 CPU/WebGPU profiling 和 trace 入口。发现首轮异常后，用诊断记录定位；随后在统一日志配置下做对照测量，避免把诊断开销变化误当优化。GPU 算子时长、主线程占用和玩家等待是不同指标。\n\n端侧没有逐次云 API 账单，仍有模型传输、内存、初始化、计算与耗电；预热还可能和游戏渲染争资源。至少记录首次可用时间、后续 P50/P95/最大值、准备失败率、准备期间的帧耗时和峰值内存，以及代表性 NPC 数量下的端到端延迟。不要把本例20次当成足够的生产采样量。\n\n缓存模型字节按版本管理；复用会话还要匹配后端、输入合同与生命周期。文件缓存命中不代表新会话已经完成首轮准备。模型、形状或后端变化后重新核验；不要跨状态缓存动作。为准备和决策设实测预算、在途上限及失败退路，超时后继续规则控制并拒绝迟到接管，不能无限重试。\n\n若改为云端推理，增加上传、排队和网络时间，按实际请求/算力用量核算费用；服务端预热也不保证下一次路由到同一实例。两条路线都需单列降级比例与模型独立表现。本期未调用云模型、下载权重或采用第三方素材，没有价格或性能提升承诺；选定正式权重时再核对其许可。"
+    },
+    {
+      "heading": "25 分钟练习：交一条首次时间线，而不只交一个平均值",
+      "body": "1. 4分钟：选“首次召唤伙伴”这个入口，画脚本准备→模型加载→建会话→首轮意图→动作采用→画面反馈，圈出本文代码覆盖的区间。\n2. 6分钟：运行示例，保存输出；手算440与第20个排序值。把后续次数改为18、19、20，观察 P95 的边界，保持首次指标独立。\n3. 5分钟：用下面提示词审阅实际接入方案，或人工填写。列出一项可能漏计的工作和一个预热不应产生的副作用。\n4. 7分钟：已有工程就先接规则假模型验证状态与日志，再对获准模型做一次独立启动和重复调用；没有工程则提交适配器合同，不把模拟值填进设备性能表。\n5. 3分钟：交首次时间线、原始调用序列、失败/降级记录及未验证清单。后续另做多设备、多次启动与持续负载测试。\n\n```text\n请审阅游戏端侧策略的启动测量方案。\n输入：模型/运行库版本、后端、输入形状、缓存初态、准备流程、\nload/create/decide 的真实代码，以及原始时间线。\n逐项指出下载、运行库初始化、首轮工作、GPU回读、\n后处理和等待逻辑步是否被计入；证据不足则标记待测。\n检查预热会不会改变玩法或循环策略状态。\n分别设计首次可用、重复调用、失败率和帧耗时的记录。\n不要由后续P95推断首次体验，不声称代码审阅等于设备实测。\n```\n\n四项来源均于2026-12-24（Asia/Shanghai）联网检索并打开；Cocos固定3.8 LTS，ONNX为滚动 Web 文档。可迁移成果是测量边界、适配器与接入流程；模型性能必须由你的实际构建补测。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "ONNX Runtime Web：会话选项、Graph Capture 与构建匹配（2026-12-24滚动文档核验）",
+      "url": "https://onnxruntime.ai/docs/tutorials/web/env-flags-and-session-options.html"
+    },
+    {
+      "title": "ONNX Runtime Web：WebGPU、输出位置与张量生命周期（2026-12-24核验）",
+      "url": "https://onnxruntime.ai/docs/tutorials/web/ep-webgpu.html"
+    },
+    {
+      "title": "ONNX Runtime Web：Performance Diagnosis（2026-12-24核验）",
+      "url": "https://onnxruntime.ai/docs/tutorials/web/performance-diagnosis.html"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS：Life Cycle Callbacks（2026-12-24核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/en/scripting/life-cycle-callbacks.html"
+    }
+  ]
+}
