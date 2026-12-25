@@ -1,0 +1,61 @@
+{
+  "date": "2026-12-25",
+  "tags": [
+    "design",
+    "testing",
+    "development"
+  ],
+  "title": "让 AI 设计掉落保底：平均五次拿到，等待体验仍不同",
+  "summary": "AI 建议给闯关奖励加十次保底，却可能同时改变资源产出。用三个可运行的候选方案，比较平均等待、长尾和早期奖励节奏；附 Structured Outputs 工具案例、Cocos/Web 接入、提示词和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法 / 原创概率实验",
+  "scope": "Cocos Creator 3.8 LTS / Web、H5 与小游戏；移动、PC/主机的规则与离线验收可迁移",
+  "sections": [
+    {
+      "heading": "场景：加了十次保底，平均产出也跟着变了",
+      "body": "一款遗迹冒险游戏，每次完成免费挑战都有机会获得一枚制作碎片。原规则是每次独立以20%概率掉落；策划让 AI 提出“别让玩家太久拿不到”的改进。候选加了第10次必得，还保留20%基础概率，说明里写着“平均仍是五次”。这句话需要重新计算。\n\n**保底截掉了最慢的一段等待，也会改变平均等待。** 若希望资源节奏基本不变，还要重新寻找基础概率，并检查早期获得机会付出了什么代价。\n\n本期 AI 是制作期的生成式助手：整理目标、提出规则候选、解释验算结果。概率计算、参数二分搜索和游戏里的随机结算都是普通程序，不是强化学习；行为树可以驱动自动通关，状态机维护连续未获得次数。本期没有训练模型，也不让云模型逐局决定奖励。\n\n游戏、三个候选、代码与提示词均为原创教学示例；讨论免费玩法奖励，不包含付费抽取或真实运营数据。"
+    },
+    {
+      "heading": "先给 AI 一份明确的奖励合同",
+      "body": "1. 一次“尝试”指一次已完成且符合奖励条件的挑战；失败、退出和重复提交不额外计数。每次最多获得一枚同种碎片。\n2. 从零连续失败开始，T 表示拿到下一枚碎片所需的尝试次数，包含成功那一次。成功后计数归零；跨场景、退出重进仍保留计数。\n3. 硬保底为10：前9次若均未获得，第10次必得。它不是“失败10次之后，第11次才必得”。保底前的每次基础概率相同，不随玩家身份或付费行为变化。\n4. 首轮目标是比较平均 T、P50/P95、前三次已获得的概率，以及完成10次后仍未获得的概率；是否采用方案由策划审阅。\n\n[SciPy 的几何分布说明](https://docs.scipy.org/doc/scipy/tutorial/stats/discrete_geom.html) 采用从1开始计数的定义。对固定独立概率 p，无保底时平均 T=1/p，完成 k 次仍未获得的概率为 (1−p)^k。该页面本次标为 SciPy 1.18.0；本文 JavaScript 不依赖 SciPy。\n\n加入第 N 次必得后，等待相当于把原来的 T 截到 N。平均值是 1+(1−p)+…+(1−p)^(N−1)。p=0.2、N=10 时约为4.463次，已不是5次。这是对明确规则的计算，不是对玩家满意度的预测。"
+    },
+    {
+      "heading": "公开工具案例：用结构化输出收候选，再交给计算器",
+      "body": "[OpenAI Structured Outputs 指南](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses) 允许用受支持的 JSON Schema 约束完整、非拒绝的模型输出；官方也明确说明内容仍可能有错误。应用还要处理拒绝、响应不完整和 API 错误。\n\n可将候选限定为 name、baseProbability、hardCap、resetOnSuccess、rationale 等字段，禁止额外字段；hardCap=null 表示无保底。生成后再检查范围、重置规则与数值目标。Schema 能约束字段形状，“平均五次”“体验更好”仍需独立验证。\n\n推荐流程是：批准合同→助手给少量候选→离线验算→把结果表交回助手解释取舍→人工选择→导出批准配置。不要因为解释写得肯定就跳过计算；未知目标应标记待定。\n\n这是既有 API 能力的2026-12-25文档快照，不是今日新品。本次没有另外调用该 API；下列提示词可用于已有获准助手，费用与模型兼容性按实际部署核对。"
+    },
+    {
+      "heading": "可运行实验：保留均值，再检查分布",
+      "body": "保存为 drop-budget.mjs，执行 node drop-budget.mjs，无额外依赖。A 为固定20%，B 为20%加十次保底，C 用二分搜索寻找“十次保底、平均五次”的基础概率。二分只解这一项单调数值目标，不代表训练了 AI。\n\ntail(k) 表示完成 k 次后仍未获得；P95 是累计获得概率至少达到95%的最小次数。atCap 表示恰好到保底那一次才获得，不等于超过保底仍未获得。\n\n```js\nimport assert from 'node:assert/strict';\n\nexport function audit(p, cap = null) {\n  assert(Number.isFinite(p) && p >= 0 && p <= 1);\n  assert(cap === null || (Number.isInteger(cap) && cap >= 1 && cap <= 1000));\n  assert(cap !== null || p > 0, 'No success and no guarantee');\n  const tail = k => cap !== null && k >= cap ? 0 : (1 - p) ** k;\n  let mean = 1 / p;\n  if (cap !== null) {\n    mean = 0;\n    for (let k = 0; k < cap; k++) mean += tail(k);\n  }\n  const quantile = q => {\n    if (p === 1) return 1;\n    if (p === 0) return cap;\n    const n = Math.ceil(Math.log1p(-q) / Math.log1p(-p));\n    return cap === null ? n : Math.min(n, cap);\n  };\n  return {\n    p, cap, mean, p50: quantile(0.5), p95: quantile(0.95),\n    by3: 1 - tail(3), after10: tail(10),\n    atCap: cap === null ? null : tail(cap - 1)\n  };\n}\n\nexport function fitMean(target, cap) {\n  assert(Number.isInteger(cap) && cap >= 1 && cap <= 1000);\n  assert(Number.isFinite(target) && target >= 1 && target <= cap);\n  if (target === 1) return 1;\n  if (target === cap) return 0;\n  let lo = 0, hi = 1;\n  for (let i = 0; i < 60; i++) {\n    const mid = (lo + hi) / 2;\n    if (audit(mid, cap).mean > target) lo = mid;\n    else hi = mid;\n  }\n  return (lo + hi) / 2;\n}\n\nexport const candidates = [\n  { name: 'A: fixed 20%', ...audit(0.2) },\n  { name: 'B: 20% + cap 10', ...audit(0.2, 10) },\n  { name: 'C: mean 5 + cap 10', ...audit(fitMean(5, 10), 10) }\n];\nfor (const row of candidates) console.log(JSON.stringify(row));\n```\n\naudit 计算理论分布，没有调用随机数；fitMean 返回浮点近似。正式配置若只能保存整数权重，应先按最终精度导出，再用导出值复算，不能拿未舍入结果替舍入后的规则背书。"
+    },
+    {
+      "heading": "本次实跑：平均相同，早期和长尾仍然不同",
+      "body": "正文代码已在 Node.js v26.14.0 执行。下表为概率计算结果，显示值做了舍入：\n\n| 方案 | 保底前基础概率 | 平均 T | P50 / P95 | 三次内获得 | 十次后仍未获得 |\n| --- | --- | --- | --- | --- | --- |\n| A：无保底 | 20% | 5.0000 | 4 / 14 | 48.80% | 10.74% |\n| B：十次保底 | 20% | 4.4631 | 4 / 10 | 48.80% | 0% |\n| C：保底并保持均值 | 约16.8343% | 5.0000 | 4 / 10 | 42.48% | 0% |\n\nC 把最长等待限制在10次，但前三次获得机会从48.80%降到42.48%。三种方案的中位数都是4，单看中位数也看不到这个取舍。C 恰好第10次获得的概率约19.03%；这部分应在节奏设计中被看见。\n\nB 也可以是合理方案，只是它同时加快了平均产出。若每次获得后重置、持续重复相同规则，长期每次挑战的平均碎片产出由周期均值的倒数决定；这与第一轮前三次是否获得是不同指标。不要把两个报表混用。\n\n本次另用独立的逐次概率质量推进核对42组参数，核对16组均值求解及10项非法输入。固定种子的教学模拟每组跑100,000个获得周期，A/B/C 样本均值分别为4.98544、4.46967、5.00301，P95为14、10、10。A 此次样本最大值55只是样本记录，不是理论上限。\n\n计算与模拟共同支持这三个规则的分布比较；没有证明哪种更有趣、提高留存，或适合真实游戏经济。"
+    },
+    {
+      "heading": "迁移到 Cocos / Web：加载批准表，准确维护计数",
+      "body": "[Cocos Creator 3.8 LTS 的 JSON 资源文档](https://docs.cocos.com/creator/3.8/manual/zh/asset/json.html) 说明 JSON 会导入为 JsonAsset，可通过 json 属性取得内容。可把批准后的规则作为资源加载，加载后再做业务检查；导入成功不等于数值已验收。\n\n1. 配置包含 ruleVersion、rewardId、baseProbability、hardCap 和重置规则；存档保存当前连续未获得次数与适用版本。切换规则时明确旧计数如何迁移，避免更新悄悄清零。\n2. 每次合格结算先令 attempt=失败计数+1；达到有限 hardCap 时直接成功，否则按批准概率判断。成功发一枚并归零，失败才把计数加一。用可注入的随机值验证第9次失败、第10次必得，以及成功后的下一轮。\n3. 发奖与计数变化作为同一次结算保存，使用结算 ID 拦重复提交。联网游戏由权威服务端结算，Cocos 客户端展示结果；单机也要验证保存、重载与中断恢复。UI 播放两遍动画不能发两遍奖励。\n4. 记录规则版本、结算 ID、结算前计数和结果，比较引擎记录与离线模型。小游戏/Web、移动、PC/主机可共用这个规则合同；平台存储和联网方式分别实现。\n\n首版将 AI 放在制作侧，运行时只执行确定的结算流程与随机规则，没有逐局模型调用、排队或推理缓存。若制作侧使用云助手，限制候选数与请求预算，记录实际延迟、token/费用及失败率；可按合同、模型和提示词版本缓存候选。缓存不应用来复用玩家的随机奖励结果。助手失败时继续使用上一份批准配置，不能自动改奖励概率。\n\n本文未运行 Cocos、服务端或真机；上述持久化和负载仍需项目验证。"
+    },
+    {
+      "heading": "可复制提示词：请 AI 说明取舍，而不是替你签收",
+      "body": "```text\n你是免费闯关奖励的设计助手。\n合同：每次合格挑战最多一枚碎片；成功归零，失败累计；\n第10次必得指前9次未获得后第10次成功，跨重进保留计数。\n目标：比较固定20%、20%加十次保底、平均五次且十次保底。\n输出每个候选的name、baseProbability、hardCap、\nresetOnSuccess、rationale；缺失条件请标明，不自行补规则。\n计算结果由我随后提供：均值、P50/P95、前三次获得率、\n十次后未获得率、恰好第10次获得率。\n收到结果后指出：哪个候选改变平均产出，哪个牺牲早期获得率；\n给出一项需要真实试玩确认的体验假设和对应记录指标。\n不要把未执行的计算、引擎验收或玩家效果写成已验证。\n```\n\n验收时同时检查规则和体验：计数边界、重复结算、跨会话保持属于规则正确性；实际获得周期分布和早期反馈属于节奏观察。只统计已经获得的玩家会漏掉仍在等待或退出的人，应保留这些未完成周期，不能直接把已完成样本均值当成全体等待均值。\n\n本例只含单一碎片、固定挑战条件和成功后重置。多物品共享保底、每日上限、失败补偿、软保底逐次加概率，都会改变状态与分布，需要重新建模；不能直接套用这张表。"
+    },
+    {
+      "heading": "25 分钟练习：交三张分布卡，再选一种节奏",
+      "body": "1. 4分钟：手写奖励合同，确认次数从1计、成功重置，以及“第10次必得”的准确含义。\n2. 6分钟：运行正文代码，保存A/B/C输出；手算A十次仍未获得的概率0.8^10，解释C为什么降低基础概率。\n3. 5分钟：用提示词审阅三种候选，或人工填写；选择“尽量早给第一次反馈”或“限制最长等待”等明确目标，注明因此接受的取舍。\n4. 7分钟：已有工程就用注入随机值回放连续失败、保底成功、重载和重复结算；没有工程则提交逐次计数表，并标注引擎验证待做。把C的基础概率舍入后，再运行一次验算。\n5. 3分钟：提交配置、分布表、边界回放和一个尚未证实的体验假设。不要把完成这次练习写成已提升留存。\n\n三项正式来源均于2026-12-25（Asia/Shanghai）联网检索并打开核验，属于长期方法与既有工具。公开文档支持技术定义和接口边界；本文数值来自原创规则的实际计算与模拟。未生成或使用第三方美术、音频素材。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "SciPy 1.18.0：Geometric Distribution，从1计数的等待分布（2026-12-25核验）",
+      "url": "https://docs.scipy.org/doc/scipy/tutorial/stats/discrete_geom.html"
+    },
+    {
+      "title": "OpenAI：Structured Outputs，Schema与业务正确性的边界（Responses API滚动文档，2026-12-25核验）",
+      "url": "https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses"
+    },
+    {
+      "title": "Cocos Creator 3.8 LTS：JSON资源与JsonAsset（2026-12-25核验）",
+      "url": "https://docs.cocos.com/creator/3.8/manual/zh/asset/json.html"
+    }
+  ]
+}

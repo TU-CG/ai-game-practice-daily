@@ -58,6 +58,17 @@
   ],
   "reports": [
     {
+      "date": "2026-12-25",
+      "file": "2026-12-25.json",
+      "tags": [
+        "design",
+        "testing",
+        "development"
+      ],
+      "title": "让 AI 设计掉落保底：平均五次拿到，等待体验仍不同",
+      "summary": "AI 建议给闯关奖励加十次保底，却可能同时改变资源产出。用三个可运行的候选方案，比较平均等待、长尾和早期奖励节奏；附 Structured Outputs 工具案例、Cocos/Web 接入、提示词和 25 分钟练习。"
+    },
+    {
       "date": "2026-12-24",
       "file": "2026-12-24.json",
       "tags": [
