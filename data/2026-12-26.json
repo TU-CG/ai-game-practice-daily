@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-26",
+  "tags": [
+    "assets",
+    "development",
+    "testing"
+  ],
+  "title": "AI 动作接进角色：两帧只差 10°，中间为何绕了大圈",
+  "summary": "AI 动作转成骨骼旋转后，关键帧都正常，过渡却可能绕远。用可运行的四元数实验检查符号、旋转路径与验收指标；附 MDM 公开研究案例、Cocos 固定版本源码核对、可复制提示词和 25 分钟练习。",
+  "readingMinutes": 8,
+  "stage": "实用方法 / 原创数值实验 / 公开研究案例",
+  "scope": "Cocos Creator 3.8.x（源码核对 v3.8.8）/ Web、H5 与移动端 3D 角色；可迁移到 PC、主机骨骼动画工具链",
+  "sections": [
+    {
+      "heading": "场景：姿势没错，姿势之间却出了问题",
+      "body": "一款 3D 遗迹冒险小游戏，让生成式动作工具提出“角色看向侧面，再回到待机”的候选。经过骨架映射和导出，上半身的两个本地旋转关键帧只差 10°；单独预览都正常。自写过渡代码却让角色在中间转向背后，然后才到终点。\n\n一种可能原因是：导出链路把同一个旋转写成了符号相反的四元数，而混合代码直接对四个分量取平均。**关键姿势正确，不保证关键姿势之间走对了路。** 先检查数据与混合层，再决定是否重新生成。\n\n本期 AI 负责制作期的动作候选，属于生成式模型应用；下面的插值和检查是确定性几何计算，不是强化学习。状态机、行为树可以选择已经验收的待机或转身片段，仍由动画系统播放。本文场景、提示词和数值数据均为原创，没有实际调用动作模型，也没有运行引擎。"
+    },
+    {
+      "heading": "先认清两种写法：q 和 −q 可以是同一个姿势",
+      "body": "本例固定数组顺序为 [x,y,z,w]，w 是标量部分，旋转发生在同一父骨骼坐标系。单位四元数 q 与四个分量全部取负的 −q 表示相同空间旋转；“只把某一个分量取负”一般没有这种性质。\n\n绕 Y 轴从 0° 到 10°，终点可写成约 [0,0.087156,0,0.996195]，也可整体取负。两个终点姿势完全一样，但从起点 [0,0,0,1] 直接混合到后一种写法，会选择另一条过渡路径。恰好混合 q 与 −q 的中点更会得到全零，无法归一化。\n\n对本期的最短路径混合，先检查两端点积；若小于零，翻转第二端全部分量，再插值。比较姿势差时，用归一化后的点积绝对值：角度为 2×acos(min(1,abs(dot)))。这里的绝对值用于忽略等价表示，不代表所有动作都应该沿最短路线。\n\n入库前仍要说明：骨架和绑定姿势、局部或世界旋转、分量顺序、坐标轴、时间单位、插值类型。符号处理不能修复错误的骨骼映射，也不能从两个端点恢复角色原本想转几圈。"
+    },
+    {
+      "heading": "公开案例：MDM 给动作候选，工具链负责变成可用资产",
+      "body": "[MDM 原作者仓库](https://github.com/GuyTevet/motion-diffusion-model) 提供 Human Motion Diffusion Model 的 PyTorch 实现，支持文字条件动作生成。README 的示例生成结果包括关节 XYZ 位置和骨架预览，并另有 SMPL 处理流程；这不是直接输出可拖入 Cocos 的四元数动画包。\n\n可迁移的流程是：用文字描述动作意图→生成少量候选→人工选择→映射到项目骨架→通过既有导出链路烘焙→检查关键帧之间的姿势。本文只演示最后一类问题，不声称 MDM 本身存在这个错误。引用的是 2026-12-26 打开的 main README，作为既有研究案例，不是今日新品新闻。\n\n[仓库 LICENSE](https://github.com/GuyTevet/motion-diffusion-model/blob/main/LICENSE) 为软件代码提供 MIT 许可，使用时需遵守通知保留等条件；README 另说明依赖库与数据集有各自许可。**代码许可不能代替权重、人体模型、数据及所选输出流程的商用核验。** 本期没有下载这些资产，也没有据此确认整条生成链路可商用；练习使用手写旋转数据即可完成。"
+    },
+    {
+      "heading": "可运行实验：只改符号，不改目标姿势",
+      "body": "保存为 quaternion-path.mjs，执行 node quaternion-path.mjs，无额外依赖。blend 演示“线性混合后归一化”，即 NLERP；shortest=false 故意保留错误风险，true 才做符号处理。它是教学探针，不是完整动画播放器。\n\n```js\n// 原创教学实验；数组顺序为 [x, y, z, w]。\nconst dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0);\nexport function unit(q) {\n  if (!Array.isArray(q) || q.length !== 4 ||\n      ![...q].every(Number.isFinite)) throw Error(\"bad quaternion\");\n  const n = Math.hypot(...q);\n  if (!Number.isFinite(n) || n < 1e-12) throw Error(\"zero quaternion\");\n  return q.map(v => v / n);\n}\nexport function blend(a, b, t, shortest = true) {\n  if (!Number.isFinite(t) || t < 0 || t > 1 ||\n      typeof shortest !== \"boolean\") throw Error(\"bad blend\");\n  a = unit(a); b = unit(b);\n  if (shortest && dot(a, b) < 0) b = b.map(v => -v);\n  return unit(a.map((v, i) => (1 - t) * v + t * b[i]));\n}\nexport function angle(a, b) {\n  const d = Math.min(1, Math.abs(dot(unit(a), unit(b))));\n  return 2 * Math.acos(d) * 180 / Math.PI;\n}\nexport function yaw(degrees) {\n  if (!Number.isFinite(degrees)) throw Error(\"bad degrees\");\n  const half = degrees * Math.PI / 360;\n  return [0, Math.sin(half), 0, Math.cos(half)];\n}\nexport function inspect(a, b, shortest) {\n  let previous = unit(a), sampledTurn = 0, maxStep = 0;\n  for (let i = 1; i <= 200; i++) {\n    const current = blend(a, b, i / 200, shortest);\n    const step = angle(previous, current);\n    sampledTurn += step; maxStep = Math.max(maxStep, step);\n    previous = current;\n  }\n  return {\n    endpointDeg: angle(a, b),\n    midpointDeg: angle(a, blend(a, b, 0.5, shortest)),\n    sampledTurnDeg: sampledTurn,\n    maxStepDeg: maxStep\n  };\n}\nconst start = yaw(0), end = yaw(10);\nfor (const [name, target, shortest] of [\n  [\"ordinary\", end, false],\n  [\"flipped-raw\", end.map(v => -v), false],\n  [\"flipped-short\", end.map(v => -v), true]\n]) console.log(name, inspect(start, target, shortest));\ntry { blend(start, start.map(v => -v), 0.5, false); }\ncatch (error) { console.log(\"opposite-raw\", error.message); }\nconsole.log(\"opposite-short\", blend(start, start.map(v => -v), 0.5));\n```\n\nNLERP 一般不保持匀角速度，不能当作 SLERP 的同义词。[glTF 2.0 规范附录 C](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#appendix-c-interpolation) 对旋转的 LINEAR 采样给出球面插值与最短路径的符号处理；本文读取的规范页面版本为 2.0.1。生产中应遵循资产的实际插值合同，不要把四个分量当成四条普通数值曲线。"
+    },
+    {
+      "heading": "本次实跑：端点差相同，中间路线完全不同",
+      "body": "正文代码已在 Node.js v26.14.0 运行。将区间等分为 200 段，计算相邻采样姿势的最小夹角并相加；数值为角度，显示时做了舍入：\n\n| 方案 | 两端姿势差 | 中点离起点 | 采样累计转角 | 最大单段转角 |\n| --- | --- | --- | --- | --- |\n| 原符号，直接 NLERP | 10° | 5° | 10° | 0.0500° |\n| 终点整体取负，直接 NLERP | 10° | 175° | 350° | 25.8008° |\n| 终点整体取负，先处理符号 | 10° | 5° | 10° | 0.0500° |\n\n同一姿势 q→−q 的原始中点被代码拒绝为零四元数；处理后保持原姿势。另用旋转后的方向向量核对了 25 组绕 Y 轴的已知中点、600 次端点符号/采样组合，并检查 12 项非法输入和输入不变，均通过。\n\n这些是原创数值实验，不是模型质量、帧率或真人观感测量。200 段也不是 200 FPS：未指定片段时长，不能把最大单段角度叫作角速度。累计值是这次足够细的采样结果，稀疏采样可能漏过旋转；验收真实动作时应检查重采样稳定性及完整回放。"
+    },
+    {
+      "heading": "接到 Cocos：先查自写混合层，再检查整条播放链",
+      "body": "[Cocos Engine v3.8.8 的 Quat 源码](https://raw.githubusercontent.com/cocos/cocos-engine/v3.8.8/cocos/core/math/quat.ts) 中，Quat.lerp 是逐分量插值；Quat.slerp 则检查负点积并调整第二端符号，接近时采用线性近似。已经使用正确路径的工程不需要重复加一层修补；本期没有证明引擎自带动画存在故障。\n\n1. 留下原动作、重定向结果与导出结果的独立版本。找一根有问题的骨骼，记录两端数据和中点，不要先覆盖整批资产。\n2. 核对同一坐标系与绑定姿势，检查有限值和长度；生产输入偏离单位长度过大时应报告异常，不能靠归一化隐藏所有错误。\n3. 若自写最短旋转混合，使用经过检查的 Quat 输入和 Quat.slerp(out,a,b,t)，复用输出对象。先用本文的 10°/整体取负探针核对，再恢复完整角色。\n4. 验收导入、重采样、片段交叉淡化和压缩后的最终播放结果。片段内部正常，不代表两片段切换时也正常；检查根运动、脚底、关节限位与目标骨架穿插。\n5. 2D 序列帧工程不直接套用四元数代码；可保留“关键帧之间也要验收”的做法。移动、Web/H5 与 PC/主机可共用数值探针，资源导入和动画 API 仍按各自版本核对。\n\n若动作要求转一整圈，必须保留足够中间关键帧或其他旋转路径信息；只留相同的起终姿势无法表达圈数。恰好相差 180° 时也不能仅凭两端姿势决定期望的转向。"
+    },
+    {
+      "heading": "验收边界与成本：最短路径只解决一个问题",
+      "body": "| 检查面 | 应保存的证据 |\n| --- | --- |\n| 姿势与路径 | 端点夹角、区间中点、较密采样的累计转角、最终回放 |\n| 表示健壮性 | 改变等价符号后方向向量不变；非有限值、近零长度被拒绝 |\n| 动作质量 | 接触滑动、关节限位、根运动与碰撞；由动画/玩法人员复核 |\n| 制作投入 | 每个通过验收片段的生成次数、排队与生成等待、GPU/服务费用、修整时间 |\n| 运行负载 | 同屏骨骼/角色数、动画与蒙皮耗时、帧耗时 P95、资产与峰值内存 |\n\n负点积本身不是坏动作指标，分量突然变号也未必意味着姿势跳变；要检查实际插值结果。限速阈值由动作时长和玩法设计决定，不能统一禁止所有大转角。\n\nCUBICSPLINE 还包含切线及特定曲线语义。不要把本文的逐对符号处理脚本批量套在三次样条关键帧上；改变关键帧表示而不处理相应曲线数据可能改掉整段运动，需按导出器与插值合同重新烘焙、验收。[glTF 规范附录 C](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#appendix-c-interpolation)\n\n本方案把模型留在制作侧，游戏端播放批准片段，没有逐次云推理等待或 API 账单，仍有资源加载、插值与蒙皮开销。按资产版本、骨架版本和导入设置缓存处理结果；加载失败时使用已验收待机，失效候选不进入播放库。本期未测这些运行耗时，也未生成动画文件。"
+    },
+    {
+      "heading": "25 分钟练习：交一个中点，而不只交两张截图",
+      "body": "可把下面的审阅提示词交给已有助手；动作生成意图与技术约束分开提交。没有模型时手写数据也能完成练习。\n\n```text\n我在做一个 3D 遗迹游戏：角色停步，轻微看向右侧，再回到待机。\nAI 的工作是提出动作候选或审阅导出证据，不负责宣称验收通过。\n请保留脚底接触，不加入完整转身；模型不支持的约束明确标未知。\n\n技术审阅输入：同一父骨骼下的 [x,y,z,w] 单位旋转，时间为秒。\nA=[0,0,0,1]，B=[0,-0.08715574274765817,0,-0.9961946980917455]。\n先区分目标姿势、分量符号和插值路径，再列出中点与异常输入检查。\n说明 NLERP、SLERP、三次样条各需核对什么。\n不要把符号检查当成重定向、脚底滑动或商用许可已经通过的证据。\n输出：观察事实、待验证假设、最小实验、需要人工回放的项目。\n```\n\n1. 4 分钟：画出 0° 和 10° 两个朝向，列出 q/−q 两种终点写法，说明为什么端点截图无法发现这次问题。\n2. 6 分钟：运行代码，保留三行结果与零四元数拒绝记录；在中点比较手臂或箭头朝向。\n3. 5 分钟：把目标改为 120°，观察四分之一处；本次 NLERP 约为 27.7958°，匀角速度 SLERP 应为 30°，解释为何“走短路”仍不等于“匀速”。\n4. 7 分钟：有 Cocos 测试场景就用一个自有箭头节点比较“Quat.lerp 后检查长度并归一化”与 Quat.slerp，保持两端输入一致，并采样中间过程；没有工程就画方向向量，标明未做引擎验收。\n5. 3 分钟：提交数据合同、结果表和一项不能由本实验证明的结论，例如“脚底不滑”或“模型素材可商用”。"
+    }
+  ],
+  "sources": [
+    {
+      "title": "MDM 原作者仓库：文字条件动作、输出与依赖说明（main README；2026-12-26 核验，未运行模型）",
+      "url": "https://github.com/GuyTevet/motion-diffusion-model"
+    },
+    {
+      "title": "MDM LICENSE：MIT 软件许可（main；2026-12-26 核验，不代替依赖与资产授权）",
+      "url": "https://github.com/GuyTevet/motion-diffusion-model/blob/main/LICENSE"
+    },
+    {
+      "title": "Khronos glTF 2.0：附录 C 插值模式（页面版本 2.0.1；2026-12-26 核验）",
+      "url": "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#appendix-c-interpolation"
+    },
+    {
+      "title": "Cocos Engine v3.8.8：Quat.lerp / Quat.slerp 原作者源码（2026-12-26 核验）",
+      "url": "https://raw.githubusercontent.com/cocos/cocos-engine/v3.8.8/cocos/core/math/quat.ts"
+    }
+  ]
+}
